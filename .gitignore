@@ -1,0 +1,25 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Build intermediates & PyInstaller spec
+build/
+*.spec
+
+# Test & probe temporary artifacts
+_test_install/
+_probe*.json
+
+# Keep only the standalone Windows installer in dist/ (Option A)
+dist/*
+!dist/PeripheralBatteryMonitor_Setup.exe
+
+# IDE & OS metadata
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

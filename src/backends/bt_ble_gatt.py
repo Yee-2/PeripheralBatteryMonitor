@@ -1,0 +1,227 @@
+"""BLE GATT Battery Service (0x180F / 0x2A19) backend via WinRT."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime
+from typing import Optional
+
+from src.backends.base import BatteryBackend
+from src.brands import classify_device, detect_brand
+from src.models import BatteryStatus, ConnectionType, DeviceInfo
+
+BATTERY_SERVICE_UUID = uuid.UUID("0000180f-0000-1000-8000-00805f9b34fb")
+BATTERY_LEVEL_CHAR_UUID = uuid.UUID("00002a19-0000-1000-8000-00805f9b34fb")
+DEVICE_INFO_SERVICE_UUID = uuid.UUID("0000180a-0000-1000-8000-00805f9b34fb")
+MANUFACTURER_NAME_CHAR_UUID = uuid.UUID("00002a29-0000-1000-8000-00805f9b34fb")
+PNP_ID_CHAR_UUID = uuid.UUID("00002a50-0000-1000-8000-00805f9b34fb")
+
+BLE_CONNECTED_AQS = (
+    'System.Devices.Aep.ProtocolId:="{bb7bb05e-5972-42b5-94fc-76eaa7084d49}" '
+    "AND System.Devices.Aep.IsConnected:=System.StructuredQueryType.Boolean#True"
+)
+
+
+def _ibuffer_to_bytes(ibuf) -> bytes:
+    from winrt.windows.storage.streams import DataReader
+
+    if ibuf is None or getattr(ibuf, "length", 0) == 0:
+        return b""
+    reader = DataReader.from_buffer(ibuf)
+    try:
+        n = reader.unconsumed_buffer_length
+        if n <= 0:
+            return b""
+        data = bytearray(n)
+        reader.read_bytes(data)
+        return bytes(data)
+    finally:
+        try:
+            reader.close()
+        except Exception:
+            pass
+
+
+async def _read_gatt_char_bytes(
+    ble_dev,
+    service_uuid: uuid.UUID,
+    char_uuid: uuid.UUID,
+    *,
+    prefer_uncached: bool = True,
+    timeout_sec: float = 3.0,
+) -> Optional[bytes]:
+    from winrt.windows.devices.bluetooth import BluetoothCacheMode
+    from winrt.windows.devices.bluetooth.genericattributeprofile import (
+        GattCommunicationStatus,
+    )
+
+    modes = (
+        [BluetoothCacheMode.UNCACHED, BluetoothCacheMode.CACHED]
+        if prefer_uncached
+        else [BluetoothCacheMode.CACHED]
+    )
+
+    for mode in modes:
+        try:
+            srv_res = await asyncio.wait_for(
+                ble_dev.get_gatt_services_for_uuid_with_cache_mode_async(
+                    service_uuid, mode
+                ),
+                timeout=timeout_sec,
+            )
+            if srv_res.status != GattCommunicationStatus.SUCCESS or len(srv_res.services) == 0:
+                continue
+
+            for service in srv_res.services:
+                try:
+                    chr_res = await asyncio.wait_for(
+                        service.get_characteristics_for_uuid_with_cache_mode_async(
+                            char_uuid, mode
+                        ),
+                        timeout=timeout_sec,
+                    )
+                    if (
+                        chr_res.status != GattCommunicationStatus.SUCCESS
+                        or len(chr_res.characteristics) == 0
+                    ):
+                        continue
+                    char = chr_res.characteristics[0]
+                    val_res = await asyncio.wait_for(
+                        char.read_value_with_cache_mode_async(mode),
+                        timeout=timeout_sec,
+                    )
+                    if val_res.status == GattCommunicationStatus.SUCCESS and val_res.value:
+                        raw = _ibuffer_to_bytes(val_res.value)
+                        if raw:
+                            return raw
+                finally:
+                    try:
+                        service.close()
+                    except Exception:
+                        pass
+        except Exception:
+            continue
+    return None
+
+
+async def _scan_ble_async() -> list[DeviceInfo]:
+    from winrt.windows.devices.bluetooth import BluetoothLEDevice
+    from winrt.windows.devices.enumeration import DeviceInformation
+
+    dev_infos = await asyncio.wait_for(
+        DeviceInformation.find_all_async_aqs_filter(BLE_CONNECTED_AQS),
+        timeout=4.0,
+    )
+    results: list[DeviceInfo] = []
+    now = datetime.now()
+
+    for info in dev_infos:
+        ble_dev = None
+        try:
+            ble_dev = await asyncio.wait_for(
+                BluetoothLEDevice.from_id_async(info.id),
+                timeout=3.0,
+            )
+            if ble_dev is None:
+                continue
+
+            bat_raw = await _read_gatt_char_bytes(
+                ble_dev,
+                BATTERY_SERVICE_UUID,
+                BATTERY_LEVEL_CHAR_UUID,
+                prefer_uncached=True,
+                timeout_sec=3.0,
+            )
+            if not bat_raw:
+                continue
+            battery = int(bat_raw[0])
+            if not (0 <= battery <= 100):
+                continue
+
+            name = (getattr(ble_dev, "name", "") or getattr(info, "name", "") or "").strip()
+            if not name:
+                name = "BLE 外设"
+
+            manufacturer = ""
+            mfr_raw = await _read_gatt_char_bytes(
+                ble_dev,
+                DEVICE_INFO_SERVICE_UUID,
+                MANUFACTURER_NAME_CHAR_UUID,
+                prefer_uncached=False,
+                timeout_sec=1.5,
+            )
+            if mfr_raw:
+                manufacturer = mfr_raw.decode("utf-8", errors="ignore").rstrip("\x00").strip()
+
+            vid: Optional[int] = None
+            pid: Optional[int] = None
+            pnp_raw = await _read_gatt_char_bytes(
+                ble_dev,
+                DEVICE_INFO_SERVICE_UUID,
+                PNP_ID_CHAR_UUID,
+                prefer_uncached=False,
+                timeout_sec=1.5,
+            )
+            if pnp_raw and len(pnp_raw) >= 5:
+                vid = int.from_bytes(pnp_raw[1:3], "little")
+                pid = int.from_bytes(pnp_raw[3:5], "little")
+
+            addr_int = int(getattr(ble_dev, "bluetooth_address", 0) or 0)
+            mac_hex = f"{addr_int:012X}" if addr_int else ""
+            formatted_mac = (
+                ":".join(mac_hex[i : i + 2] for i in range(0, 12, 2))
+                if mac_hex
+                else None
+            )
+
+            brand = detect_brand(vid=vid, manufacturer=manufacturer, product_name=name)
+            category = classify_device(name=name)
+            status = BatteryStatus.FULL if battery == 100 else BatteryStatus.DISCHARGING
+
+            results.append(
+                DeviceInfo(
+                    device_id=f"bt:{mac_hex}" if mac_hex else f"ble:{info.id}",
+                    name=name,
+                    brand=brand,
+                    category=category,
+                    connection=ConnectionType.BLUETOOTH,
+                    battery_percent=battery,
+                    status=status,
+                    protocol="BLE GATT (0x180F)",
+                    vid=vid,
+                    pid=pid,
+                    bt_address=formatted_mac,
+                    is_online=True,
+                    last_updated=now,
+                )
+            )
+        except Exception:
+            continue
+        finally:
+            if ble_dev is not None:
+                try:
+                    ble_dev.close()
+                except Exception:
+                    pass
+
+    return results
+
+
+class BleGattBackend(BatteryBackend):
+    """Queries connected BLE devices via GATT Battery Service (0x180F / 0x2A19)."""
+
+    name = "ble_gatt"
+
+    def scan(self) -> list[DeviceInfo]:
+        try:
+            return asyncio.run(_scan_ble_async())
+        except RuntimeError:
+            # In case an event loop is already running on this thread
+            loop = asyncio.new_event_loop()
+            try:
+                return loop.run_until_complete(_scan_ble_async())
+            finally:
+                loop.close()
+        except Exception:
+            return []

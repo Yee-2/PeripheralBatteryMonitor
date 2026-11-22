@@ -1,0 +1,316 @@
+"""Application entry point for Peripheral Battery Monitor."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import threading
+import traceback
+from pathlib import Path
+from typing import Optional
+
+from PyQt6.QtCore import QObject, QThread, pyqtSignal
+from PyQt6.QtWidgets import QApplication, QMessageBox
+
+from src.config import AppConfig, get_log_path, load_config, save_config, set_auto_start
+from src.controls.controller import ControlWorker
+from src.controls.models import ControlResult
+from src.core.hotplug import WinDeviceChangeFilter
+from src.core.monitor import DeviceMonitorWorker
+from src.single_instance import SingleInstanceGuard
+from src.ui.icons import create_app_icon
+from src.ui.main_window import MainWindow
+from src.ui.settings_dialog import SettingsDialog
+from src.ui.theme import get_stylesheet
+from src.ui.tray import TrayController
+
+
+def _setup_logging() -> logging.Logger:
+    log_path = get_log_path()
+    logger = logging.getLogger("PeripheralBatteryMonitor")
+    logger.setLevel(logging.INFO)
+    if not logger.handlers:
+        handler = logging.FileHandler(log_path, encoding="utf-8")
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+        )
+        logger.addHandler(handler)
+    return logger
+
+
+def _install_exception_hooks(logger: logging.Logger) -> None:
+    def _excepthook(exc_type, exc_value, exc_tb) -> None:
+        msg = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        logger.error("Unhandled exception:\n%s", msg)
+        sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+    def _thread_excepthook(args) -> None:
+        msg = "".join(
+            traceback.format_exception(args.exc_type, args.exc_value, args.exc_traceback)
+        )
+        logger.error("Unhandled thread exception:\n%s", msg)
+
+    sys.excepthook = _excepthook
+    threading.excepthook = _thread_excepthook
+
+
+class AppController(QObject):
+    """Coordinates MainWindow, TrayController, SettingsDialog, MonitorWorker, ControlWorker, and Config."""
+
+    request_refresh = pyqtSignal()
+    request_stop = pyqtSignal()
+    request_config_update = pyqtSignal(object)
+    request_diagnostics = pyqtSignal()
+    request_load_params = pyqtSignal(object)
+    request_apply_param = pyqtSignal(object, str, object)
+
+    def __init__(self, app: QApplication, start_minimized: bool, logger: logging.Logger) -> None:
+        super().__init__()
+        self.app = app
+        self.logger = logger
+        self.config = load_config()
+        self.app.setStyleSheet(get_stylesheet(self.config.theme))
+
+        self.guard = SingleInstanceGuard(self)
+        self.window = MainWindow(self.config)
+        self.tray = TrayController(self.config)
+        self._active_settings_dialog: Optional[SettingsDialog] = None
+
+        self.worker_thread = QThread()
+        self.worker = DeviceMonitorWorker(self.config)
+        self.worker.moveToThread(self.worker_thread)
+
+        self.control_thread = QThread()
+        self.control_worker = ControlWorker()
+        self.control_worker.moveToThread(self.control_thread)
+
+        self._hotplug_filter = WinDeviceChangeFilter(self.request_refresh.emit)
+        self._connect_signals()
+
+        self._start_minimized = start_minimized or self.config.start_minimized
+
+    def _connect_signals(self) -> None:
+        self.worker_thread.started.connect(self.worker.start)
+        self.request_refresh.connect(self.worker.refresh_now)
+        self.request_stop.connect(self.worker.stop)
+        self.request_config_update.connect(self.worker.update_config)
+        self.request_diagnostics.connect(self.worker.collect_diagnostics)
+
+        self.worker.scan_started.connect(lambda: self.window.set_scanning(True))
+        self.worker.devices_updated.connect(self._on_devices_updated)
+        self.worker.low_battery_alerts.connect(self.tray.show_low_battery_alerts)
+        self.worker.diagnostics_ready.connect(self._on_diagnostics_ready)
+        self.worker.scan_error.connect(self._on_scan_error)
+
+        self.request_load_params.connect(self.control_worker.load_params)
+        self.request_apply_param.connect(self.control_worker.apply_param)
+        self.control_worker.params_loaded.connect(self.window.set_device_params)
+        self.control_worker.param_applied.connect(self._on_param_applied)
+
+        self.window.refresh_requested.connect(self.request_refresh.emit)
+        self.window.settings_requested.connect(self.open_settings)
+        self.window.pin_toggled.connect(self._on_pin_toggled)
+        self.window.rename_device_requested.connect(self._on_rename_device)
+        self.window.reset_device_name_requested.connect(self._on_reset_name)
+        self.window.change_icon_requested.connect(self._on_change_icon)
+        self.window.reset_icon_requested.connect(self._on_reset_icon)
+        self.window.device_threshold_changed.connect(self._on_device_threshold_changed)
+        self.window.reload_params_requested.connect(self.request_load_params.emit)
+        self.window.param_apply_requested.connect(self.request_apply_param.emit)
+        self.window.minimized_to_tray.connect(self.tray.show_minimized_hint)
+
+        self.tray.toggle_window_requested.connect(self.window.toggle_visibility)
+        self.tray.show_window_requested.connect(self.window.show_and_activate)
+        self.tray.refresh_requested.connect(self.request_refresh.emit)
+        self.tray.settings_requested.connect(self.open_settings)
+        self.tray.auto_start_toggled.connect(self._on_auto_start_toggled)
+        self.tray.pin_device_requested.connect(self._on_tray_pin_clicked)
+        self.tray.quit_requested.connect(self.shutdown)
+
+        self.guard.show_requested.connect(self.window.show_and_activate)
+
+    def start(self) -> bool:
+        if not self.guard.acquire():
+            return False
+
+        self.app.installNativeEventFilter(self._hotplug_filter)
+        self.tray.show()
+        self.control_thread.start()
+        self.worker_thread.start()
+
+        if self._start_minimized:
+            self.window.hide()
+        else:
+            self.window.show_and_activate()
+        return True
+
+    def _on_devices_updated(self, devices, updated_at) -> None:
+        self.window.update_devices(devices, updated_at)
+        self.tray.update_devices(devices)
+
+    def _on_scan_error(self, err: str) -> None:
+        self.window.set_scanning(False)
+        self.logger.warning("Scan error: %s", err)
+
+    def _on_param_applied(self, _device_id: str, result: ControlResult) -> None:
+        self.window.show_control_result(result)
+
+    def _on_pin_toggled(self, device_id: str, checked: bool) -> None:
+        if checked:
+            self.config.tray_mode = "pinned"
+            self.config.pinned_device_id = device_id
+            self.window.show_toast("已将该设备固定到系统托盘图标", ok=True)
+        else:
+            if self.config.pinned_device_id == device_id:
+                self.config.tray_mode = "lowest"
+                self.config.pinned_device_id = ""
+                self.window.show_toast("已恢复自动显示最低电量设备", ok=True)
+        self._apply_config(self.config)
+
+    def _on_tray_pin_clicked(self, device_id: str) -> None:
+        currently_pinned = (
+            self.config.tray_mode == "pinned"
+            and self.config.pinned_device_id == device_id
+        )
+        self._on_pin_toggled(device_id, not currently_pinned)
+
+    def _on_rename_device(self, device_id: str, new_name: str) -> None:
+        self.config.custom_names[device_id] = new_name
+        self._apply_config(self.config)
+        self.window.show_toast(f"设备已重命名为：{new_name}", ok=True)
+
+    def _on_reset_name(self, device_id: str) -> None:
+        if device_id in self.config.custom_names:
+            del self.config.custom_names[device_id]
+            self._apply_config(self.config)
+            self.window.show_toast("已恢复默认设备名称", ok=True)
+
+    def _on_change_icon(self, device_id: str, file_path: str) -> None:
+        self.config.custom_icons[device_id] = file_path
+        self._apply_config(self.config)
+        self.window.show_toast("已更换设备自定义图标", ok=True)
+
+    def _on_reset_icon(self, device_id: str) -> None:
+        if device_id in self.config.custom_icons:
+            del self.config.custom_icons[device_id]
+            self._apply_config(self.config)
+            self.window.show_toast("已恢复默认品牌图标", ok=True)
+
+    def _on_device_threshold_changed(self, device_id: str, threshold: int) -> None:
+        if threshold <= 0:
+            self.config.device_low_thresholds.pop(device_id, None)
+            self.window.show_toast("已恢复跟随全局低电量阈值", ok=True)
+        else:
+            self.config.device_low_thresholds[device_id] = threshold
+            self.window.show_toast(f"单设备低电量提醒阈值已设为 {threshold}%", ok=True)
+        self._apply_config(self.config)
+
+    def _on_auto_start_toggled(self, enabled: bool) -> None:
+        ok, err_or_cmd = set_auto_start(enabled)
+        if not ok:
+            QMessageBox.warning(
+                self.window,
+                "设置失败",
+                f"无法修改 Windows 开机自启注册表项：\n{err_or_cmd}",
+            )
+            self.tray.update_config(self.config)
+            return
+        self.config.auto_start = enabled
+        self._apply_config(self.config)
+
+    def open_settings(self) -> None:
+        dlg = SettingsDialog(self.config, parent=self.window if self.window.isVisible() else None)
+        self._active_settings_dialog = dlg
+        dlg.config_saved.connect(self._on_settings_saved)
+        dlg.diagnostics_requested.connect(self.request_diagnostics.emit)
+        dlg.exec()
+        self._active_settings_dialog = None
+
+    def _on_diagnostics_ready(self, payload: dict) -> None:
+        if self._active_settings_dialog is not None:
+            self._active_settings_dialog.set_diagnostics(payload)
+
+    def _on_settings_saved(self, new_cfg: AppConfig) -> None:
+        if new_cfg.auto_start != self.config.auto_start:
+            ok, msg = set_auto_start(new_cfg.auto_start)
+            if not ok:
+                QMessageBox.warning(
+                    self.window,
+                    "开机自启设置失败",
+                    f"写入注册表失败：{msg}",
+                )
+                new_cfg.auto_start = self.config.auto_start
+        self._apply_config(new_cfg)
+        self.window.show_toast("设置已保存并立即生效", ok=True)
+
+    def _apply_config(self, cfg: AppConfig) -> None:
+        self.config = cfg
+        save_config(cfg)
+        self.app.setStyleSheet(get_stylesheet(cfg.theme))
+        self.window.update_config(cfg)
+        self.tray.update_config(cfg)
+        self.request_config_update.emit(cfg)
+
+    def shutdown(self) -> None:
+        self.window.prepare_force_quit()
+        self.app.removeNativeEventFilter(self._hotplug_filter)
+        self.request_stop.emit()
+        self.worker_thread.quit()
+        self.worker_thread.wait(3000)
+        self.control_thread.quit()
+        self.control_thread.wait(2000)
+        self.tray.hide()
+        self.guard.release()
+        self.app.quit()
+
+
+def run_probe(probe_file: Optional[str]) -> int:
+    cfg = load_config()
+    worker = DeviceMonitorWorker(cfg)
+    devices = worker.scan_once_sync()
+    payload = {
+        "device_count": len(devices),
+        "devices": [d.to_dict() for d in devices],
+    }
+    text = json.dumps(payload, ensure_ascii=False, indent=2)
+    if probe_file:
+        out_path = Path(probe_file)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(text, encoding="utf-8")
+    else:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8")
+        print(text)
+    return 0
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Windows 外设实时电量监控程序")
+    parser.add_argument("--minimized", action="store_true", help="启动后静默最小化到系统托盘")
+    parser.add_argument("--probe", action="store_true", help="命令行探测并输出当前识别到的设备 JSON")
+    parser.add_argument("--probe-file", type=str, default=None, help="探测并写入设备 JSON 到指定文件")
+    args = parser.parse_args(argv)
+
+    logger = _setup_logging()
+    _install_exception_hooks(logger)
+
+    if args.probe or args.probe_file:
+        return run_probe(args.probe_file)
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("PeripheralBatteryMonitor")
+    app.setApplicationDisplayName("外设电量监控")
+    app.setWindowIcon(create_app_icon())
+    app.setQuitOnLastWindowClosed(False)
+
+    controller = AppController(app, start_minimized=args.minimized, logger=logger)
+    if not controller.start():
+        return 0
+
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
