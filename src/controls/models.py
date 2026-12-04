@@ -31,6 +31,7 @@ class DeviceParam:
     presets: list[tuple[str, Any]] = field(default_factory=list)
     hint: str = ""
     writable: bool = True
+    readable: bool = True
 
 
 @dataclass(slots=True)

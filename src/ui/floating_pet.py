@@ -1,0 +1,964 @@
+"""Desktop Pet floating widget with edge docking, fixed coordinate mode, auto-peek, and full device popup."""
+
+from __future__ import annotations
+
+import math
+from typing import Optional
+
+from PyQt6.QtCore import (
+    QEasingCurve,
+    QPoint,
+    QPropertyAnimation,
+    QRect,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    pyqtSignal,
+)
+from PyQt6.QtGui import (
+    QAction,
+    QColor,
+    QGuiApplication,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+)
+from PyQt6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
+
+from src.config import AppConfig
+from src.models import BatteryStatus, DeviceInfo
+from src.ui.brand_assets import get_device_visual_pixmap
+from src.ui.icons import battery_color, connection_color, render_ui_icon, render_ui_pixmap
+from src.ui.pet_renderer import PetMood, PetRenderState, draw_cyber_pet
+from src.ui.theme import get_palette
+from src.ui.widgets_animated import AnimatedProgressBar
+
+
+# --- Pure geometry helpers (unit-testable across multi-monitor setups) ---
+
+
+def clamp_rect_to_screen(win_rect: QRect, avail_rect: QRect, margin: int = 8) -> QPoint:
+    """Clamp a window top-left coordinate so it stays completely inside `avail_rect`."""
+    min_x = avail_rect.left() + margin
+    max_x = max(min_x, avail_rect.right() - win_rect.width() - margin + 1)
+    min_y = avail_rect.top() + margin
+    max_y = max(min_y, avail_rect.bottom() - win_rect.height() - margin + 1)
+    x = max(min_x, min(max_x, win_rect.x()))
+    y = max(min_y, min(max_y, win_rect.y()))
+    return QPoint(x, y)
+
+
+def compute_edge_snap_target(
+    win_rect: QRect,
+    avail_rect: QRect,
+    *,
+    peek_hidden: bool = False,
+    forced_edge: Optional[str] = None,
+    margin: int = 8,
+) -> tuple[QPoint, str]:
+    """Compute target top-left point snapping `win_rect` to the nearest edge of `avail_rect`."""
+    d_left = abs(win_rect.left() - avail_rect.left())
+    d_right = abs(avail_rect.right() - win_rect.right())
+    d_top = abs(win_rect.top() - avail_rect.top())
+    d_bottom = abs(avail_rect.bottom() - win_rect.bottom())
+
+    edge = forced_edge or min(
+        (("left", d_left), ("right", d_right), ("top", d_top), ("bottom", d_bottom)),
+        key=lambda item: item[1],
+    )[0]
+
+    clamped = clamp_rect_to_screen(win_rect, avail_rect, margin=margin)
+    peek_offset = int(win_rect.width() * 0.52) if peek_hidden else 0
+
+    if edge == "left":
+        x = avail_rect.left() + margin - peek_offset
+        y = clamped.y()
+    elif edge == "right":
+        x = avail_rect.right() - win_rect.width() - margin + 1 + peek_offset
+        y = clamped.y()
+    elif edge == "top":
+        x = clamped.x()
+        y = avail_rect.top() + margin
+    else:
+        edge = "bottom"
+        x = clamped.x()
+        y = avail_rect.bottom() - win_rect.height() - margin + 1
+
+    return QPoint(x, y), edge
+
+
+def compute_popup_position(
+    pet_rect: QRect,
+    popup_size: QSize,
+    avail_rect: QRect,
+    gap: int = 10,
+) -> QPoint:
+    """Position the expanded device list popup inward from the pet without leaving `avail_rect`."""
+    # Prefer left of pet if pet is on the right half of the screen
+    if pet_rect.center().x() >= avail_rect.center().x():
+        px = pet_rect.left() - popup_size.width() - gap
+        if px < avail_rect.left() + 6:
+            px = pet_rect.right() + gap
+    else:
+        px = pet_rect.right() + gap
+        if px + popup_size.width() > avail_rect.right() - 6:
+            px = pet_rect.left() - popup_size.width() - gap
+
+    py = pet_rect.center().y() - popup_size.height() // 2
+    py = max(avail_rect.top() + 8, min(avail_rect.bottom() - popup_size.height() - 8, py))
+    px = max(avail_rect.left() + 8, min(avail_rect.right() - popup_size.width() - 8, px))
+    return QPoint(px, py)
+
+
+class _PetDeviceRow(QFrame):
+    """Single device row inside the floating pet popup with zero-flicker progress bar."""
+
+    clicked = pyqtSignal(str)
+
+    def __init__(self, device: DeviceInfo, display_name: str, custom_icon: str, theme: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.device_id = device.device_id
+        self.setObjectName("PetDeviceRow")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._art_key: Optional[tuple] = None
+        self._build_ui()
+        self.update_row(device, display_name=display_name, custom_icon=custom_icon, theme=theme, initial=True)
+
+    def _build_ui(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(10, 8, 10, 8)
+        root.setSpacing(5)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self._ico = QLabel()
+        self._ico.setFixedSize(30, 30)
+        top.addWidget(self._ico)
+
+        mid = QVBoxLayout()
+        mid.setSpacing(2)
+        self._name_lbl = QLabel("")
+        self._name_lbl.setStyleSheet("font-size: 12px; font-weight: 700;")
+        meta = QHBoxLayout()
+        meta.setSpacing(5)
+        self._conn_lbl = QLabel("")
+        self._status_lbl = QLabel("")
+        meta.addWidget(self._conn_lbl)
+        meta.addWidget(self._status_lbl)
+        meta.addStretch()
+        mid.addWidget(self._name_lbl)
+        mid.addLayout(meta)
+        top.addLayout(mid, stretch=1)
+
+        right = QHBoxLayout()
+        right.setSpacing(4)
+        self._state_ico = QLabel()
+        self._state_ico.setFixedSize(12, 12)
+        self._pct_lbl = QLabel("")
+        right.addWidget(self._state_ico)
+        right.addWidget(self._pct_lbl)
+        top.addLayout(right)
+
+        root.addLayout(top)
+        self._bar = AnimatedProgressBar(height=4)
+        root.addWidget(self._bar)
+
+    def update_row(
+        self,
+        device: DeviceInfo,
+        *,
+        display_name: str,
+        custom_icon: str,
+        theme: str,
+        initial: bool = False,
+    ) -> None:
+        is_dark = theme != "light"
+        accent = battery_color(device.battery_percent, device.status)
+        conn_col = connection_color(device.connection)
+        pal = get_palette(theme)
+
+        art_key = (device.brand, device.category.value, custom_icon, is_dark)
+        if self._art_key != art_key:
+            self._art_key = art_key
+            self._ico.setPixmap(get_device_visual_pixmap(device, size=30, custom_icon_path=custom_icon, is_dark=is_dark))
+
+        self._name_lbl.setText(display_name)
+        self._name_lbl.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {pal['text']};")
+        self._conn_lbl.setText(device.connection.label)
+        self._conn_lbl.setStyleSheet(
+            f"background-color: {conn_col.name()}; color: #FFFFFF; border-radius: 4px; padding: 1px 5px; font-size: 9.5px; font-weight: 600;"
+        )
+        self._status_lbl.setText(device.status.label)
+        self._status_lbl.setStyleSheet(f"font-size: 10px; color: {pal['text_muted']};")
+
+        if device.battery_percent is not None:
+            self._pct_lbl.setText(f"{device.battery_percent}%")
+            self._pct_lbl.setStyleSheet(f"font-size: 14px; font-weight: 800; color: {accent.name()};")
+            self._bar.setVisible(True)
+            self._bar.set_theme(is_dark)
+            self._bar.set_state(device.battery_percent, device.status, animate=not initial)
+        else:
+            self._pct_lbl.setText("有线")
+            self._pct_lbl.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {accent.name()};")
+            self._bar.setVisible(False)
+
+        if device.status == BatteryStatus.CHARGING:
+            self._state_ico.setPixmap(render_ui_pixmap("bolt", 12, accent))
+            self._state_ico.setVisible(True)
+        elif device.status == BatteryStatus.SLEEPING:
+            self._state_ico.setPixmap(render_ui_pixmap("sleep", 12, accent))
+            self._state_ico.setVisible(True)
+        else:
+            self._state_ico.setVisible(False)
+
+        row_bg = "rgba(30, 41, 59, 0.72)" if is_dark else "rgba(241, 245, 249, 0.92)"
+        row_bd = "rgba(51, 65, 85, 0.9)" if is_dark else "rgba(203, 213, 225, 0.95)"
+        self.setStyleSheet(
+            f"QFrame#PetDeviceRow {{ background-color: {row_bg}; border: 1px solid {row_bd}; border-radius: 10px; }}"
+            f"QFrame#PetDeviceRow:hover {{ border-color: {pal['accent']}; }}"
+        )
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit(self.device_id)
+        super().mousePressEvent(event)
+
+
+class PetDevicePopup(QWidget):
+    """Floating translucent device overview popup linked to FloatingPetWidget."""
+
+    device_selected = pyqtSignal(str)
+    toggle_mode_requested = pyqtSignal()
+    toggle_keep_expanded_requested = pyqtSignal(bool)
+    open_main_requested = pyqtSignal()
+    close_pet_requested = pyqtSignal()
+    mouse_entered = pyqtSignal()
+    mouse_left = pyqtSignal()
+
+    def __init__(self, config: AppConfig, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._config = config
+        self._devices: list[DeviceInfo] = []
+        self._rows: dict[str, _PetDeviceRow] = {}
+        self._empty_lbl: Optional[QLabel] = None
+
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setFixedWidth(308)
+        self._build_ui()
+        self._apply_theme()
+
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 6, 6, 6)
+
+        self._card = QFrame()
+        self._card.setObjectName("PetPopupCard")
+        cl = QVBoxLayout(self._card)
+        cl.setContentsMargins(12, 10, 12, 12)
+        cl.setSpacing(8)
+
+        # Mini header toolbar
+        hdr = QHBoxLayout()
+        hdr.setSpacing(5)
+        self._title_lbl = QLabel("外设电量状态")
+        hdr.addWidget(self._title_lbl, stretch=1)
+
+        self._keep_btn = QPushButton()
+        self._keep_btn.setCheckable(True)
+        self._keep_btn.setFixedSize(26, 26)
+        self._keep_btn.setIconSize(QSize(13, 13))
+        self._keep_btn.setToolTip("常驻展开设备列表")
+        self._keep_btn.clicked.connect(self.toggle_keep_expanded_requested.emit)
+        hdr.addWidget(self._keep_btn)
+
+        self._mode_btn = QPushButton()
+        self._mode_btn.setFixedSize(26, 26)
+        self._mode_btn.setIconSize(QSize(13, 13))
+        self._mode_btn.setToolTip("切换：贴靠边缘 / 固定位置")
+        self._mode_btn.clicked.connect(self.toggle_mode_requested.emit)
+        hdr.addWidget(self._mode_btn)
+
+        self._open_btn = QPushButton()
+        self._open_btn.setFixedSize(26, 26)
+        self._open_btn.setIconSize(QSize(13, 13))
+        self._open_btn.setToolTip("打开主监控窗口")
+        self._open_btn.clicked.connect(self.open_main_requested.emit)
+        hdr.addWidget(self._open_btn)
+
+        self._close_btn = QPushButton()
+        self._close_btn.setFixedSize(26, 26)
+        self._close_btn.setIconSize(QSize(13, 13))
+        self._close_btn.setToolTip("关闭桌面宠物悬浮窗")
+        self._close_btn.clicked.connect(self.close_pet_requested.emit)
+        hdr.addWidget(self._close_btn)
+
+        cl.addLayout(hdr)
+
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self._list_host = QWidget()
+        self._list_host.setStyleSheet("background: transparent;")
+        self._list_layout = QVBoxLayout(self._list_host)
+        self._list_layout.setContentsMargins(0, 0, 2, 0)
+        self._list_layout.setSpacing(6)
+        self._list_layout.addStretch()
+        self._scroll.setWidget(self._list_host)
+        cl.addWidget(self._scroll)
+
+        outer.addWidget(self._card)
+
+    def _apply_theme(self) -> None:
+        is_dark = self._config.theme != "light"
+        pal = get_palette(self._config.theme)
+        bg = "rgba(15, 23, 42, 240)" if is_dark else "rgba(255, 255, 255, 246)"
+        bd = "rgba(56, 189, 248, 0.45)" if is_dark else "rgba(2, 132, 199, 0.35)"
+        self._card.setStyleSheet(
+            f"QFrame#PetPopupCard {{ background-color: {bg}; border: 1.5px solid {bd}; border-radius: 14px; }}"
+        )
+        self._title_lbl.setStyleSheet(f"font-size: 12.5px; font-weight: 700; color: {pal['text']};")
+
+        btn_bg = "rgba(30, 41, 59, 0.8)" if is_dark else "#F1F5F9"
+        btn_bd = "#334155" if is_dark else "#CBD5E1"
+        btn_qss = (
+            f"QPushButton {{ background-color: {btn_bg}; border: 1px solid {btn_bd}; border-radius: 7px; padding: 0; }}"
+            f"QPushButton:hover {{ border-color: {pal['accent']}; }}"
+            f"QPushButton:checked {{ background-color: rgba(14, 165, 233, 0.24); border-color: {pal['accent']}; }}"
+        )
+        for b in (self._keep_btn, self._mode_btn, self._open_btn, self._close_btn):
+            b.setStyleSheet(btn_qss)
+
+        ic = pal["text_secondary"]
+        self._keep_btn.blockSignals(True)
+        self._keep_btn.setChecked(self._config.floating_pet_keep_expanded)
+        self._keep_btn.blockSignals(False)
+        self._keep_btn.setIcon(
+            render_ui_icon(
+                "pin_filled" if self._config.floating_pet_keep_expanded else "pin",
+                13,
+                pal["accent"] if self._config.floating_pet_keep_expanded else ic,
+            )
+        )
+        mode_icon = "dock_edge" if self._config.floating_pet_mode == "edge_dock" else "lock"
+        self._mode_btn.setIcon(render_ui_icon(mode_icon, 13, ic))
+        self._mode_btn.setToolTip(
+            "当前：贴靠边缘（点击切换为固定位置）"
+            if self._config.floating_pet_mode == "edge_dock"
+            else "当前：固定位置（点击切换为屏幕边缘贴靠）"
+        )
+        self._open_btn.setIcon(render_ui_icon("open_window", 13, ic))
+        self._close_btn.setIcon(render_ui_icon("close", 13, ic))
+
+    def update_config(self, config: AppConfig) -> None:
+        self._config = config
+        self._apply_theme()
+        self.update_devices(self._devices)
+
+    def update_devices(self, devices: list[DeviceInfo]) -> None:
+        self._devices = list(devices)
+        self._title_lbl.setText(f"外设电量 · {len(devices)} 台")
+
+        if not devices:
+            for did, row in list(self._rows.items()):
+                self._list_layout.removeWidget(row)
+                row.deleteLater()
+                self._rows.pop(did, None)
+            if self._empty_lbl is None:
+                lbl = QLabel("暂未检测到外设\n请确认接收器或蓝牙已连接")
+                lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                lbl.setStyleSheet(f"color: {get_palette(self._config.theme)['text_muted']}; font-size: 11.5px; padding: 18px 8px;")
+                self._empty_lbl = lbl
+                self._list_layout.insertWidget(0, lbl)
+            self._adjust_popup_height(1)
+            return
+
+        if self._empty_lbl is not None:
+            self._list_layout.removeWidget(self._empty_lbl)
+            self._empty_lbl.deleteLater()
+            self._empty_lbl = None
+
+        target_set = {d.device_id for d in devices}
+        for did in list(self._rows.keys()):
+            if did not in target_set:
+                row = self._rows.pop(did)
+                self._list_layout.removeWidget(row)
+                row.deleteLater()
+
+        for idx, dev in enumerate(devices):
+            disp = self._config.custom_names.get(dev.device_id, dev.name)
+            ico = self._config.custom_icons.get(dev.device_id, "")
+            existing = self._rows.get(dev.device_id)
+            if existing is not None:
+                existing.update_row(
+                    dev,
+                    display_name=disp,
+                    custom_icon=ico,
+                    theme=self._config.theme,
+                    initial=False,
+                )
+                if self._list_layout.indexOf(existing) != idx:
+                    self._list_layout.removeWidget(existing)
+                    self._list_layout.insertWidget(idx, existing)
+            else:
+                row = _PetDeviceRow(dev, disp, ico, self._config.theme)
+                row.clicked.connect(self.device_selected.emit)
+                self._rows[dev.device_id] = row
+                self._list_layout.insertWidget(idx, row)
+
+        self._adjust_popup_height(len(devices))
+
+    def _adjust_popup_height(self, count: int) -> None:
+        visible_rows = max(1, min(5, count))
+        row_h = 64 if count > 0 else 72
+        target_h = 58 + visible_rows * row_h
+        self.setFixedHeight(min(400, target_h))
+
+    def row_count(self) -> int:
+        return len(self._rows)
+
+    def enterEvent(self, event) -> None:
+        self.mouse_entered.emit()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.mouse_left.emit()
+        super().leaveEvent(event)
+
+
+class FloatingPetWidget(QWidget):
+    """Desktop Pet floating window with edge docking, fixed coordinate mode, auto-peek, and full device popup."""
+
+    device_selected = pyqtSignal(str)
+    open_main_requested = pyqtSignal()
+    refresh_requested = pyqtSignal()
+    close_requested = pyqtSignal()
+    config_changed = pyqtSignal(object)  # AppConfig
+
+    BASE_WIDTH = 96
+    BASE_HEIGHT = 114
+
+    def __init__(self, config: AppConfig, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._config = config
+        self._devices: list[DeviceInfo] = []
+        self._phase = 0.0
+        self._blink_countdown = 120
+        self._blink_factor = 0.0
+        self._hovered = False
+        self._dragging = False
+        self._drag_moved = False
+        self._drag_offset = QPoint()
+        self._peek_hidden = False
+        self._bounce_ticks = 0
+
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setMouseTracking(True)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._show_context_menu)
+
+        self._popup = PetDevicePopup(config)
+        self._popup.device_selected.connect(self.device_selected.emit)
+        self._popup.toggle_mode_requested.connect(self._toggle_dock_mode)
+        self._popup.toggle_keep_expanded_requested.connect(self._set_keep_expanded)
+        self._popup.open_main_requested.connect(self.open_main_requested.emit)
+        self._popup.close_pet_requested.connect(self.close_requested.emit)
+        self._popup.mouse_entered.connect(self._on_hover_area_enter)
+        self._popup.mouse_left.connect(self._on_hover_area_leave)
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setInterval(33)  # ~30fps
+        self._anim_timer.timeout.connect(self._tick_animation)
+
+        self._hover_open_timer = QTimer(self)
+        self._hover_open_timer.setSingleShot(True)
+        self._hover_open_timer.setInterval(250)
+        self._hover_open_timer.timeout.connect(self._show_popup)
+
+        self._hover_close_timer = QTimer(self)
+        self._hover_close_timer.setSingleShot(True)
+        self._hover_close_timer.setInterval(320)
+        self._hover_close_timer.timeout.connect(self._maybe_hide_popup)
+
+        self._peek_timer = QTimer(self)
+        self._peek_timer.setSingleShot(True)
+        self._peek_timer.setInterval(1500)
+        self._peek_timer.timeout.connect(self._enter_peek)
+
+        self._pos_anim = QPropertyAnimation(self, b"pos", self)
+        self._pos_anim.setDuration(220)
+        self._pos_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._pos_anim.valueChanged.connect(lambda _v: self._reposition_popup_if_visible())
+
+        self._apply_geometry_settings()
+        self._restore_position()
+
+        app = QGuiApplication.instance()
+        if app is not None:
+            for scr in app.screens():
+                scr.availableGeometryChanged.connect(self._on_screen_changed)
+
+    def _current_avail_rect(self) -> QRect:
+        screen = QGuiApplication.screenAt(self.frameGeometry().center())
+        if screen is None:
+            screen = QGuiApplication.primaryScreen()
+        return screen.availableGeometry() if screen is not None else QRect(0, 0, 1920, 1040)
+
+    def _apply_geometry_settings(self) -> None:
+        scale = max(0.8, min(1.4, float(self._config.floating_pet_scale)))
+        w = int(round(self.BASE_WIDTH * scale))
+        h = int(round(self.BASE_HEIGHT * scale))
+        self.setFixedSize(w, h)
+        self.setWindowOpacity(max(0.4, min(1.0, float(self._config.floating_pet_opacity))))
+
+    def _restore_position(self) -> None:
+        avail = self._current_avail_rect()
+        if self._config.floating_pet_x < 0 or self._config.floating_pet_y < 0:
+            # First-run default: right-bottom edge of primary screen
+            x = avail.right() - self.width() - 8
+            y = avail.bottom() - self.height() - 56
+            self.move(x, y)
+            self._config.floating_pet_x = x
+            self._config.floating_pet_y = y
+            self._config.floating_pet_dock_edge = "right"
+            return
+
+        rect = QRect(self._config.floating_pet_x, self._config.floating_pet_y, self.width(), self.height())
+        if self._config.floating_pet_mode == "edge_dock":
+            target, edge = compute_edge_snap_target(
+                rect,
+                avail,
+                peek_hidden=False,
+                forced_edge=self._config.floating_pet_dock_edge,
+            )
+            self._config.floating_pet_dock_edge = edge
+            self.move(target)
+        else:
+            self.move(clamp_rect_to_screen(rect, avail))
+
+    def _on_screen_changed(self, _rect: QRect) -> None:
+        avail = self._current_avail_rect()
+        if self._config.floating_pet_mode == "edge_dock":
+            target, edge = compute_edge_snap_target(
+                self.frameGeometry(),
+                avail,
+                peek_hidden=self._peek_hidden,
+                forced_edge=self._config.floating_pet_dock_edge,
+            )
+            self._config.floating_pet_dock_edge = edge
+            self.move(target)
+        else:
+            self.move(clamp_rect_to_screen(self.frameGeometry(), avail))
+        self._reposition_popup_if_visible()
+
+    def update_config(self, config: AppConfig) -> None:
+        old_enabled = self._config.floating_pet_enabled
+        old_mode = self._config.floating_pet_mode
+        old_keep = self._config.floating_pet_keep_expanded
+        self._config = config
+        self._apply_geometry_settings()
+        self._popup.update_config(config)
+
+        if config.floating_pet_enabled != old_enabled:
+            self.set_enabled(config.floating_pet_enabled)
+
+        if old_mode != config.floating_pet_mode and config.floating_pet_mode == "edge_dock":
+            self._snap_to_nearest_edge(animate=True)
+        elif not config.floating_pet_auto_peek and self._peek_hidden:
+            self._exit_peek()
+
+        if old_keep != config.floating_pet_keep_expanded:
+            if config.floating_pet_keep_expanded and self.isVisible():
+                self._show_popup()
+            elif not config.floating_pet_keep_expanded and not self._hovered:
+                self._popup.hide()
+
+        self.update()
+
+    def set_enabled(self, enabled: bool) -> None:
+        if enabled:
+            self._restore_position()
+            self.show()
+            self.raise_()
+            if self._config.floating_pet_keep_expanded:
+                self._show_popup()
+        else:
+            self._popup.hide()
+            self.hide()
+
+    def update_devices(self, devices: list[DeviceInfo]) -> None:
+        self._devices = list(devices)
+        self._popup.update_devices(devices)
+        self._reposition_popup_if_visible()
+        self.update()
+
+    def current_mood(self) -> PetMood:
+        if self._dragging:
+            return PetMood.DRAGGING
+        if self._bounce_ticks > 0:
+            return PetMood.BOUNCING
+
+        online_bat = [d for d in self._devices if d.battery_percent is not None and d.is_online]
+        if not self._devices or (
+            all(d.status == BatteryStatus.SLEEPING for d in self._devices) and not online_bat
+        ):
+            return PetMood.SLEEPING
+
+        if any(d.status == BatteryStatus.CHARGING for d in self._devices):
+            return PetMood.CHARGING
+
+        for d in online_bat:
+            thresh = int(
+                self._config.device_low_thresholds.get(
+                    d.device_id, self._config.low_battery_threshold
+                )
+            )
+            if d.battery_percent is not None and d.battery_percent <= thresh:
+                return PetMood.LOW_BATTERY
+
+        bat_vals = [d.battery_percent for d in online_bat if d.battery_percent is not None]
+        if bat_vals and min(bat_vals) <= 50:
+            return PetMood.CALM
+        return PetMood.HAPPY
+
+    def _build_render_state(self) -> PetRenderState:
+        mood = self.current_mood()
+        bat_devs = [d for d in self._devices if d.battery_percent is not None]
+        online_bat = [d for d in bat_devs if d.is_online]
+        pool = online_bat or bat_devs
+        lowest_dev = min(pool, key=lambda d: d.battery_percent if d.battery_percent is not None else 999) if pool else None
+        lowest_pct = lowest_dev.battery_percent if lowest_dev else None
+        charging_cnt = sum(1 for d in self._devices if d.status == BatteryStatus.CHARGING)
+
+        if lowest_dev is not None and lowest_pct is not None:
+            accent = battery_color(lowest_pct, lowest_dev.status)
+            summary = f"{lowest_pct}%" if charging_cnt == 0 else f"⚡ {lowest_pct}%"
+        elif self._devices:
+            accent = QColor("#38BDF8")
+            summary = "USB"
+        else:
+            accent = QColor("#94A3B8")
+            summary = "休眠"
+
+        if charging_cnt > 0:
+            accent = QColor("#10B981")
+
+        return PetRenderState(
+            mood=mood,
+            lowest_percent=lowest_pct,
+            charging_count=charging_cnt,
+            online_count=len(self._devices),
+            phase=self._phase,
+            blink_factor=self._blink_factor,
+            hovered=self._hovered,
+            is_dark_theme=self._config.theme != "light",
+            accent_color=accent,
+            summary_text=summary,
+        )
+
+    def _tick_animation(self) -> None:
+        self._phase = (self._phase + 0.08) % math.tau
+        if self._bounce_ticks > 0:
+            self._bounce_ticks -= 1
+        self._blink_countdown -= 1
+        if self._blink_countdown <= 0:
+            self._blink_factor = 1.0
+            if self._blink_countdown <= -4:
+                self._blink_factor = 0.0
+                self._blink_countdown = 110
+        self.update()
+
+    def showEvent(self, event) -> None:
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+        if self._config.floating_pet_auto_peek and self._config.floating_pet_mode == "edge_dock" and not self._hovered:
+            self._peek_timer.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event) -> None:
+        self._anim_timer.stop()
+        self._hover_open_timer.stop()
+        self._hover_close_timer.stop()
+        self._peek_timer.stop()
+        self._popup.hide()
+        super().hideEvent(event)
+
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        p = QPainter(self)
+        draw_cyber_pet(p, QRectF(0, 0, float(self.width()), float(self.height())), self._build_render_state())
+        p.end()
+
+    def _on_hover_area_enter(self) -> None:
+        self._hover_close_timer.stop()
+
+    def _on_hover_area_leave(self) -> None:
+        if not self._config.floating_pet_keep_expanded:
+            self._hover_close_timer.start()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self._hover_close_timer.stop()
+        self._peek_timer.stop()
+        if self._peek_hidden:
+            self._exit_peek()
+        if not self._dragging:
+            self._hover_open_timer.start()
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._hover_open_timer.stop()
+        if not self._config.floating_pet_keep_expanded:
+            self._hover_close_timer.start()
+        if self._config.floating_pet_auto_peek and self._config.floating_pet_mode == "edge_dock" and not self._dragging:
+            self._peek_timer.start()
+        self.update()
+        super().leaveEvent(event)
+
+    def _show_popup(self) -> None:
+        if not self.isVisible() or self._dragging:
+            return
+        self._popup.update_devices(self._devices)
+        self._reposition_popup_if_visible(force=True)
+        self._popup.show()
+        self._popup.raise_()
+
+    def _reposition_popup_if_visible(self, force: bool = False) -> None:
+        if not force and not self._popup.isVisible():
+            return
+        avail = self._current_avail_rect()
+        pos = compute_popup_position(self.frameGeometry(), self._popup.size(), avail)
+        self._popup.move(pos)
+
+    def _maybe_hide_popup(self) -> None:
+        if self._config.floating_pet_keep_expanded:
+            return
+        if not self._hovered and not self._popup.underMouse():
+            self._popup.hide()
+
+    def _enter_peek(self) -> None:
+        if (
+            not self._config.floating_pet_auto_peek
+            or self._config.floating_pet_mode != "edge_dock"
+            or self._hovered
+            or self._dragging
+            or self._popup.isVisible()
+        ):
+            return
+        if self._config.floating_pet_dock_edge not in ("left", "right"):
+            return
+        self._peek_hidden = True
+        target, _ = compute_edge_snap_target(
+            self.frameGeometry(),
+            self._current_avail_rect(),
+            peek_hidden=True,
+            forced_edge=self._config.floating_pet_dock_edge,
+        )
+        self._animate_move(target)
+
+    def _exit_peek(self) -> None:
+        if not self._peek_hidden:
+            return
+        self._peek_hidden = False
+        target, _ = compute_edge_snap_target(
+            self.frameGeometry(),
+            self._current_avail_rect(),
+            peek_hidden=False,
+            forced_edge=self._config.floating_pet_dock_edge,
+        )
+        self._animate_move(target)
+
+    def _animate_move(self, target: QPoint) -> None:
+        self._pos_anim.stop()
+        self._pos_anim.setStartValue(self.pos())
+        self._pos_anim.setEndValue(target)
+        self._pos_anim.start()
+
+    def _snap_to_nearest_edge(self, animate: bool = True) -> None:
+        avail = self._current_avail_rect()
+        target, edge = compute_edge_snap_target(self.frameGeometry(), avail, peek_hidden=False)
+        self._config.floating_pet_dock_edge = edge
+        self._config.floating_pet_x = target.x()
+        self._config.floating_pet_y = target.y()
+        if animate:
+            self._animate_move(target)
+        else:
+            self.move(target)
+        self.config_changed.emit(self._config)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_moved = False
+            if not self._config.floating_pet_lock_pos:
+                self._dragging = True
+                self._pos_anim.stop()
+                self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+                self.update()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._dragging and (event.buttons() & Qt.MouseButton.LeftButton):
+            target = event.globalPosition().toPoint() - self._drag_offset
+            if (target - self.pos()).manhattanLength() > 3:
+                self._drag_moved = True
+            self.move(target)
+            self._reposition_popup_if_visible()
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            was_dragging = self._dragging
+            self._dragging = False
+            if was_dragging and self._drag_moved:
+                if self._config.floating_pet_mode == "edge_dock":
+                    self._snap_to_nearest_edge(animate=True)
+                else:
+                    clamped = clamp_rect_to_screen(self.frameGeometry(), self._current_avail_rect())
+                    self.move(clamped)
+                    self._config.floating_pet_x = clamped.x()
+                    self._config.floating_pet_y = clamped.y()
+                    self.config_changed.emit(self._config)
+            else:
+                # Single click: trigger cute bounce & toggle popup
+                self._bounce_ticks = 14
+                if self._popup.isVisible() and not self._config.floating_pet_keep_expanded:
+                    self._popup.hide()
+                else:
+                    self._show_popup()
+            self.update()
+        super().mouseReleaseEvent(event)
+
+    def _toggle_dock_mode(self) -> None:
+        if self._config.floating_pet_mode == "edge_dock":
+            self._config.floating_pet_mode = "fixed"
+            self._peek_hidden = False
+            clamped = clamp_rect_to_screen(self.frameGeometry(), self._current_avail_rect())
+            self._config.floating_pet_x = clamped.x()
+            self._config.floating_pet_y = clamped.y()
+            self.move(clamped)
+            self._popup.update_config(self._config)
+            self.config_changed.emit(self._config)
+        else:
+            self._config.floating_pet_mode = "edge_dock"
+            self._popup.update_config(self._config)
+            self._snap_to_nearest_edge(animate=True)
+
+    def _set_keep_expanded(self, keep: bool) -> None:
+        self._config.floating_pet_keep_expanded = bool(keep)
+        self._popup.update_config(self._config)
+        self.config_changed.emit(self._config)
+        if keep:
+            self._show_popup()
+
+    def _set_lock_pos(self, locked: bool) -> None:
+        self._config.floating_pet_lock_pos = bool(locked)
+        self.config_changed.emit(self._config)
+
+    def _set_auto_peek(self, enabled: bool) -> None:
+        self._config.floating_pet_auto_peek = bool(enabled)
+        if not enabled and self._peek_hidden:
+            self._exit_peek()
+        self.config_changed.emit(self._config)
+
+    def _set_opacity(self, val: float) -> None:
+        self._config.floating_pet_opacity = max(0.4, min(1.0, float(val)))
+        self._apply_geometry_settings()
+        self.config_changed.emit(self._config)
+
+    def _set_scale(self, val: float) -> None:
+        self._config.floating_pet_scale = max(0.8, min(1.4, float(val)))
+        self._apply_geometry_settings()
+        self._restore_position()
+        self.config_changed.emit(self._config)
+
+    def _show_context_menu(self, pos) -> None:
+        pal = get_palette(self._config.theme)
+        ic = pal["text_secondary"]
+        menu = QMenu(self)
+
+        open_act = QAction(render_ui_icon("open_window", 14, ic), "打开主监控窗口", menu)
+        open_act.triggered.connect(self.open_main_requested.emit)
+        menu.addAction(open_act)
+
+        refresh_act = QAction(render_ui_icon("refresh", 14, ic), "立即刷新电量", menu)
+        refresh_act.triggered.connect(self.refresh_requested.emit)
+        menu.addAction(refresh_act)
+
+        menu.addSeparator()
+
+        is_dock = self._config.floating_pet_mode == "edge_dock"
+        mode_act = QAction(
+            render_ui_icon("dock_edge", 14, ic),
+            "切换为固定屏幕位置" if is_dock else "切换为屏幕边缘贴靠",
+            menu,
+        )
+        mode_act.triggered.connect(self._toggle_dock_mode)
+        menu.addAction(mode_act)
+
+        lock_act = QAction(
+            render_ui_icon("lock" if self._config.floating_pet_lock_pos else "unlock", 14, ic),
+            "锁定位置（防止误拖）",
+            menu,
+        )
+        lock_act.setCheckable(True)
+        lock_act.setChecked(self._config.floating_pet_lock_pos)
+        lock_act.triggered.connect(self._set_lock_pos)
+        menu.addAction(lock_act)
+
+        peek_act = QAction("贴边后自动半隐", menu)
+        peek_act.setCheckable(True)
+        peek_act.setEnabled(is_dock)
+        peek_act.setChecked(self._config.floating_pet_auto_peek)
+        peek_act.triggered.connect(self._set_auto_peek)
+        menu.addAction(peek_act)
+
+        keep_act = QAction("常驻展开设备列表", menu)
+        keep_act.setCheckable(True)
+        keep_act.setChecked(self._config.floating_pet_keep_expanded)
+        keep_act.triggered.connect(self._set_keep_expanded)
+        menu.addAction(keep_act)
+
+        op_menu = menu.addMenu("悬浮窗透明度")
+        for label, ov in (("100%", 1.0), ("95% (推荐)", 0.95), ("80%", 0.80), ("60%", 0.60)):
+            act = QAction(label, op_menu)
+            act.setCheckable(True)
+            act.setChecked(abs(self._config.floating_pet_opacity - ov) < 0.03)
+            act.triggered.connect(lambda _chk, v=ov: self._set_opacity(v))
+            op_menu.addAction(act)
+
+        sc_menu = menu.addMenu("桌宠大小缩放")
+        for label, sv in (("小巧 (85%)", 0.85), ("标准 (100%)", 1.0), ("较大 (120%)", 1.2), ("超大 (135%)", 1.35)):
+            act = QAction(label, sc_menu)
+            act.setCheckable(True)
+            act.setChecked(abs(self._config.floating_pet_scale - sv) < 0.03)
+            act.triggered.connect(lambda _chk, v=sv: self._set_scale(v))
+            sc_menu.addAction(act)
+
+        menu.addSeparator()
+
+        close_act = QAction(render_ui_icon("close", 14, ic), "关闭桌面宠物悬浮窗", menu)
+        close_act.triggered.connect(self.close_requested.emit)
+        menu.addAction(close_act)
+
+        menu.exec(self.mapToGlobal(pos))

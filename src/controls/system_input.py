@@ -55,7 +55,7 @@ def read_mouse_system_params() -> list[DeviceParam]:
         DeviceParam(
             key="win_mouse_speed",
             label="系统指针移动速度",
-            section="系统手感参数 (Windows)",
+            section="Windows 系统调节",
             param_type=ParamType.SLIDER,
             value=speed,
             min_val=1,
@@ -67,7 +67,7 @@ def read_mouse_system_params() -> list[DeviceParam]:
         DeviceParam(
             key="win_mouse_accel",
             label="提高指针精确度 (鼠标加速)",
-            section="系统手感参数 (Windows)",
+            section="Windows 系统调节",
             param_type=ParamType.TOGGLE,
             value=accel,
             hint="FPS 竞技玩家建议关闭以保持线性定位",
@@ -75,7 +75,7 @@ def read_mouse_system_params() -> list[DeviceParam]:
         DeviceParam(
             key="win_wheel_lines",
             label="滚轮单次滚动行数",
-            section="系统手感参数 (Windows)",
+            section="Windows 系统调节",
             param_type=ParamType.SLIDER,
             value=wheel,
             min_val=1,
@@ -119,7 +119,7 @@ def read_keyboard_system_params() -> list[DeviceParam]:
         DeviceParam(
             key="win_kbd_delay",
             label="长按重复延迟",
-            section="系统手感参数 (Windows)",
+            section="Windows 系统调节",
             param_type=ParamType.CHOICE,
             value=delay,
             choices=[("最短 (250ms)", 0), ("较短 (500ms)", 1), ("较长 (750ms)", 2), ("最长 (1s)", 3)],
@@ -128,7 +128,7 @@ def read_keyboard_system_params() -> list[DeviceParam]:
         DeviceParam(
             key="win_kbd_speed",
             label="按键连发重复速率",
-            section="系统手感参数 (Windows)",
+            section="Windows 系统调节",
             param_type=ParamType.SLIDER,
             value=speed,
             min_val=0,

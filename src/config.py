@@ -44,6 +44,17 @@ class AppConfig:
     custom_names: dict[str, str] = field(default_factory=dict)
     custom_icons: dict[str, str] = field(default_factory=dict)
     device_low_thresholds: dict[str, int] = field(default_factory=dict)
+    floating_pet_enabled: bool = True
+    floating_pet_mode: str = "edge_dock"  # "edge_dock" | "fixed"
+    floating_pet_dock_edge: str = "right"  # "left" | "right" | "top" | "bottom"
+    floating_pet_x: int = -1
+    floating_pet_y: int = -1
+    floating_pet_lock_pos: bool = False
+    floating_pet_auto_peek: bool = False
+    floating_pet_keep_expanded: bool = False
+    floating_pet_opacity: float = 0.95
+    floating_pet_scale: float = 1.0
+    saved_param_cache: dict[str, dict[str, object]] = field(default_factory=dict)
 
     def sanitize(self) -> "AppConfig":
         self.poll_interval_sec = max(5, min(300, int(self.poll_interval_sec)))
@@ -58,7 +69,45 @@ class AppConfig:
             self.custom_icons = {}
         if not isinstance(self.device_low_thresholds, dict):
             self.device_low_thresholds = {}
+        self.floating_pet_enabled = bool(self.floating_pet_enabled)
+        if self.floating_pet_mode not in ("edge_dock", "fixed"):
+            self.floating_pet_mode = "edge_dock"
+        if self.floating_pet_dock_edge not in ("left", "right", "top", "bottom"):
+            self.floating_pet_dock_edge = "right"
+        self.floating_pet_x = int(self.floating_pet_x)
+        self.floating_pet_y = int(self.floating_pet_y)
+        self.floating_pet_lock_pos = bool(self.floating_pet_lock_pos)
+        self.floating_pet_auto_peek = bool(self.floating_pet_auto_peek)
+        self.floating_pet_keep_expanded = bool(self.floating_pet_keep_expanded)
+        try:
+            op = float(self.floating_pet_opacity)
+        except (TypeError, ValueError):
+            op = 0.95
+        self.floating_pet_opacity = max(0.4, min(1.0, op))
+        try:
+            sc = float(self.floating_pet_scale)
+        except (TypeError, ValueError):
+            sc = 1.0
+        self.floating_pet_scale = max(0.8, min(1.4, sc))
+        if not isinstance(self.saved_param_cache, dict):
+            self.saved_param_cache = {}
+        else:
+            cleaned_cache: dict[str, dict[str, object]] = {}
+            for dev_id, params_map in self.saved_param_cache.items():
+                if isinstance(dev_id, str) and isinstance(params_map, dict):
+                    cleaned_cache[dev_id] = dict(params_map)
+            self.saved_param_cache = cleaned_cache
         return self
+
+
+def clone_config(cfg: AppConfig) -> AppConfig:
+    """Create a deep-copied AppConfig instance safe for dialog editing."""
+    copied = AppConfig(**vars(cfg))
+    copied.custom_names = dict(cfg.custom_names)
+    copied.custom_icons = dict(cfg.custom_icons)
+    copied.device_low_thresholds = dict(cfg.device_low_thresholds)
+    copied.saved_param_cache = {k: dict(v) for k, v in cfg.saved_param_cache.items()}
+    return copied
 
 
 def load_config(path: Path | None = None) -> AppConfig:

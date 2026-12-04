@@ -128,7 +128,7 @@ def read_headset_audio_params(device_name: str) -> list[DeviceParam]:
                 DeviceParam(
                     key="audio_output_volume",
                     label="耳机输出音量",
-                    section="音频与麦克风",
+                    section="Windows 系统调节",
                     param_type=ParamType.SLIDER,
                     value=vol,
                     min_val=0,
@@ -143,7 +143,7 @@ def read_headset_audio_params(device_name: str) -> list[DeviceParam]:
                 DeviceParam(
                     key="audio_output_mute",
                     label="耳机静音",
-                    section="音频与麦克风",
+                    section="Windows 系统调节",
                     param_type=ParamType.TOGGLE,
                     value=muted,
                     hint=tag,
@@ -159,7 +159,7 @@ def read_headset_audio_params(device_name: str) -> list[DeviceParam]:
                 DeviceParam(
                     key="audio_mic_volume",
                     label="麦克风增益音量",
-                    section="音频与麦克风",
+                    section="Windows 系统调节",
                     param_type=ParamType.SLIDER,
                     value=mvol,
                     min_val=0,
@@ -174,7 +174,7 @@ def read_headset_audio_params(device_name: str) -> list[DeviceParam]:
                 DeviceParam(
                     key="audio_mic_mute",
                     label="麦克风静音",
-                    section="音频与麦克风",
+                    section="Windows 系统调节",
                     param_type=ParamType.TOGGLE,
                     value=mmuted,
                     hint=mtag,

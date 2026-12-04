@@ -23,7 +23,7 @@ namespace PeripheralBatteryMonitorSetup
     internal static class SetupProgram
     {
         internal const string AppDisplayName = "外设电量监控";
-        internal const string AppVersion = "2.0.0";
+        internal const string AppVersion = "3.0.0";
         internal const string ExeName = "PeripheralBatteryMonitor.exe";
         internal const string UninstName = "Uninstall.exe";
         private const string RegRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -257,7 +257,7 @@ namespace PeripheralBatteryMonitorSetup
         public SetupForm(InstallOptions opts)
         {
             _opts = opts;
-            Text = "外设电量监控 v2.0.0 · 安装向导";
+            Text = "外设电量监控 v3.0.0 · 安装向导";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -280,7 +280,7 @@ namespace PeripheralBatteryMonitorSetup
             Controls.Add(banner);
 
             Label hTitle = new Label();
-            hTitle.Text = "外设电量监控  v2.0.0";
+            hTitle.Text = "外设电量监控  v3.0.0";
             hTitle.Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
             hTitle.ForeColor = Color.FromArgb(248, 250, 252);
             hTitle.Location = new Point(26, 16);
@@ -288,7 +288,7 @@ namespace PeripheralBatteryMonitorSetup
             banner.Controls.Add(hTitle);
 
             Label hSub = new Label();
-            hSub.Text = "支持蓝牙 / 2.4G / 有线鼠标、耳机、键盘电量监控 · 品牌图标 · 参数调节 · 托盘常驻";
+            hSub.Text = "支持蓝牙 / 2.4G / 有线外设电量监控 · 桌面宠物悬浮窗 · 品牌全参数调节 · 托盘常驻";
             hSub.Font = new Font("Microsoft YaHei UI", 9f);
             hSub.ForeColor = Color.FromArgb(56, 189, 248);
             hSub.Location = new Point(26, 52);

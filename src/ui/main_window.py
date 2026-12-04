@@ -1,11 +1,11 @@
-"""Dual-pane interactive peripheral battery monitor & control dashboard."""
+"""Dual-pane interactive peripheral battery monitor & control dashboard with zero-flicker diff rendering."""
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Optional
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QCloseEvent, QResizeEvent
 from PyQt6.QtWidgets import (
     QFileDialog,
@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMainWindow,
+    QMessageBox,
     QPushButton,
     QScrollArea,
     QSplitter,
@@ -26,22 +27,26 @@ from src.controls.models import ControlResult, DeviceParam
 from src.models import BatteryStatus, ConnectionType, DeviceCategory, DeviceInfo
 from src.ui.control_panel import DeviceControlPanel
 from src.ui.device_card import DeviceCard
-from src.ui.icons import create_app_icon, create_app_pixmap
+from src.ui.icons import create_app_icon, create_app_pixmap, render_ui_icon
+from src.ui.theme import get_palette
 from src.ui.widgets_animated import AnimatedToast, LivePulseDot
 
 
 class MainWindow(QMainWindow):
-    """Main dual-pane dashboard window with live battery monitoring and parameter controls."""
+    """Main dual-pane dashboard window with live battery monitoring and staged parameter controls."""
 
     refresh_requested = pyqtSignal()
     settings_requested = pyqtSignal()
+    floating_pet_toggled = pyqtSignal(bool)
+    theme_toggle_requested = pyqtSignal()
     pin_toggled = pyqtSignal(str, bool)
     rename_device_requested = pyqtSignal(str, str)
     reset_device_name_requested = pyqtSignal(str)
     change_icon_requested = pyqtSignal(str, str)  # (device_id, file_path)
     reset_icon_requested = pyqtSignal(str)
     device_threshold_changed = pyqtSignal(str, int)
-    param_apply_requested = pyqtSignal(object, str, object)  # (DeviceInfo, key, value)
+    param_apply_requested = pyqtSignal(object, str, object)
+    params_save_requested = pyqtSignal(object, dict)  # (DeviceInfo, dict[key, val])
     reload_params_requested = pyqtSignal(object)  # DeviceInfo
     minimized_to_tray = pyqtSignal()
 
@@ -53,16 +58,19 @@ class MainWindow(QMainWindow):
         self._known_ids: set[str] = set()
         self._selected_id: Optional[str] = None
         self._active_filter: Optional[DeviceCategory] = None
+        self._empty_card: Optional[QFrame] = None
         self._force_quit = False
         self._shown_tray_hint = False
         self._is_scanning = False
+        self._pending_after_save: Optional[Callable[[], None]] = None
 
         self.setWindowTitle("外设电量监控 · Peripheral Battery Monitor")
         self.setWindowIcon(create_app_icon())
-        self.resize(1000, 690)
-        self.setMinimumSize(820, 560)
+        self.resize(1040, 710)
+        self.setMinimumSize(860, 580)
 
         self._build_ui()
+        self._refresh_toolbar_icons()
 
     def _build_ui(self) -> None:
         central = QWidget()
@@ -75,8 +83,8 @@ class MainWindow(QMainWindow):
         top_bar = QFrame()
         top_bar.setObjectName("TopBar")
         top_layout = QHBoxLayout(top_bar)
-        top_layout.setContentsMargins(18, 12, 18, 12)
-        top_layout.setSpacing(12)
+        top_layout.setContentsMargins(18, 11, 18, 11)
+        top_layout.setSpacing(10)
 
         logo = QLabel()
         logo.setPixmap(create_app_pixmap(34))
@@ -106,27 +114,56 @@ class MainWindow(QMainWindow):
         self._summary_pill.setObjectName("SummaryPill")
         sp_layout = QHBoxLayout(self._summary_pill)
         sp_layout.setContentsMargins(12, 6, 12, 6)
-        sp_layout.setSpacing(14)
-        self._sum_count_lbl = QLabel("设备: 0")
-        self._sum_lowest_lbl = QLabel("最低电量: --")
+        sp_layout.setSpacing(12)
+        self._sum_count_lbl = QLabel("在线: 0")
+        self._sum_lowest_lbl = QLabel("最低: --")
         self._sum_charge_lbl = QLabel("充电中: 0")
         for lbl in (self._sum_count_lbl, self._sum_lowest_lbl, self._sum_charge_lbl):
-            lbl.setStyleSheet("font-size: 11.5px; font-weight: 600; color: #CBD5E1;")
+            lbl.setProperty("role", "summaryItem")
             sp_layout.addWidget(lbl)
         top_layout.addWidget(self._summary_pill)
 
-        self._refresh_btn = QPushButton("↻ 立即刷新")
+        # Floating pet toggle button
+        self._pet_btn = QPushButton("桌宠")
+        self._pet_btn.setProperty("btnRole", "ghost")
+        self._pet_btn.setCheckable(True)
+        self._pet_btn.setChecked(self._config.floating_pet_enabled)
+        self._pet_btn.setIconSize(QSize(15, 15))
+        self._pet_btn.setToolTip("开启/关闭桌面宠物电量悬浮窗")
+        self._pet_btn.clicked.connect(self.floating_pet_toggled.emit)
+        top_layout.addWidget(self._pet_btn)
+
+        # Theme quick toggle button
+        self._theme_btn = QPushButton("")
+        self._theme_btn.setProperty("btnRole", "icon")
+        self._theme_btn.setFixedSize(34, 32)
+        self._theme_btn.setIconSize(QSize(16, 16))
+        self._theme_btn.setToolTip("切换深色 / 浅色主题")
+        self._theme_btn.clicked.connect(self.theme_toggle_requested.emit)
+        top_layout.addWidget(self._theme_btn)
+
+        # Primary refresh button
+        self._refresh_btn = QPushButton("立即刷新")
         self._refresh_btn.setObjectName("PrimaryButton")
+        self._refresh_btn.setMinimumWidth(96)
+        self._refresh_btn.setIconSize(QSize(15, 15))
         self._refresh_btn.clicked.connect(self.refresh_requested.emit)
         top_layout.addWidget(self._refresh_btn)
 
-        hide_btn = QPushButton("隐藏到托盘")
-        hide_btn.clicked.connect(self.hide_to_tray)
-        top_layout.addWidget(hide_btn)
+        self._settings_btn = QPushButton("设置")
+        self._settings_btn.setProperty("btnRole", "secondary")
+        self._settings_btn.setIconSize(QSize(15, 15))
+        self._settings_btn.setToolTip("设置与设备诊断")
+        self._settings_btn.clicked.connect(self.settings_requested.emit)
+        top_layout.addWidget(self._settings_btn)
 
-        settings_btn = QPushButton("设置与诊断")
-        settings_btn.clicked.connect(self.settings_requested.emit)
-        top_layout.addWidget(settings_btn)
+        self._hide_btn = QPushButton("")
+        self._hide_btn.setProperty("btnRole", "icon")
+        self._hide_btn.setFixedSize(34, 32)
+        self._hide_btn.setIconSize(QSize(16, 16))
+        self._hide_btn.setToolTip("隐藏到系统托盘")
+        self._hide_btn.clicked.connect(self.hide_to_tray)
+        top_layout.addWidget(self._hide_btn)
 
         main_layout.addWidget(top_bar)
 
@@ -149,6 +186,12 @@ class MainWindow(QMainWindow):
         filter_row = QHBoxLayout()
         filter_row.setSpacing(6)
         self._filter_buttons: dict[Optional[DeviceCategory], QPushButton] = {}
+        self._filter_icon_names = {
+            None: "all_devices",
+            DeviceCategory.MOUSE: "mouse",
+            DeviceCategory.HEADSET: "headset",
+            DeviceCategory.KEYBOARD: "keyboard",
+        }
         for cat, label in (
             (None, "全部"),
             (DeviceCategory.MOUSE, "鼠标"),
@@ -159,6 +202,7 @@ class MainWindow(QMainWindow):
             btn.setProperty("filterTab", True)
             btn.setCheckable(True)
             btn.setChecked(cat is None)
+            btn.setIconSize(QSize(13, 13))
             btn.clicked.connect(lambda _chk, c=cat: self._set_filter(c))
             filter_row.addWidget(btn)
             self._filter_buttons[cat] = btn
@@ -179,7 +223,8 @@ class MainWindow(QMainWindow):
         # Right pane: DeviceControlPanel
         self._control_panel = DeviceControlPanel(self._config)
         self._control_panel.param_apply_requested.connect(self.param_apply_requested.emit)
-        self._control_panel.reload_params_requested.connect(self.reload_params_requested.emit)
+        self._control_panel.params_save_requested.connect(self.params_save_requested.emit)
+        self._control_panel.reload_params_requested.connect(self._on_panel_reload_requested)
         self._control_panel.pin_toggled.connect(self.pin_toggled.emit)
         self._control_panel.rename_requested.connect(self._prompt_rename)
         self._control_panel.change_icon_requested.connect(self._prompt_change_icon)
@@ -188,34 +233,49 @@ class MainWindow(QMainWindow):
 
         splitter.addWidget(left_pane)
         splitter.addWidget(self._control_panel)
-        splitter.setSizes([430, 530])
+        splitter.setSizes([430, 570])
         body_layout.addWidget(splitter)
         main_layout.addWidget(body_wrap, stretch=1)
 
         # Floating bottom toast overlay
         self._toast = AnimatedToast(central)
 
+    def _refresh_toolbar_icons(self) -> None:
+        pal = get_palette(self._config.theme)
+        ic_sec = pal["text_secondary"]
+        pet_col = pal["accent"] if self._config.floating_pet_enabled else ic_sec
+        self._pet_btn.setIcon(render_ui_icon("pet", 15, pet_col))
+
+        theme_icon = "theme_light" if self._config.theme == "dark" else "theme_dark"
+        self._theme_btn.setIcon(render_ui_icon(theme_icon, 16, ic_sec))
+        self._refresh_btn.setIcon(render_ui_icon("refresh", 15, "#FFFFFF"))
+        self._settings_btn.setIcon(render_ui_icon("settings", 15, ic_sec))
+        self._hide_btn.setIcon(render_ui_icon("tray_hide", 16, ic_sec))
+
+        for cat, btn in self._filter_buttons.items():
+            ic_col = "#FFFFFF" if btn.isChecked() else pal["text_muted"]
+            btn.setIcon(render_ui_icon(self._filter_icon_names[cat], 13, ic_col))
+
     def _set_filter(self, category: Optional[DeviceCategory]) -> None:
         self._active_filter = category
         for cat, btn in self._filter_buttons.items():
             btn.setChecked(cat == category)
+        self._refresh_toolbar_icons()
         self._render_cards()
 
     def set_scanning(self, scanning: bool) -> None:
         self._is_scanning = scanning
         self._refresh_btn.setEnabled(not scanning)
-        self._refresh_btn.setText("扫描中..." if scanning else "↻ 立即刷新")
+        self._refresh_btn.setText("扫描中..." if scanning else "立即刷新")
 
     def update_config(self, config: AppConfig) -> None:
         self._config = config
+        self._pet_btn.blockSignals(True)
+        self._pet_btn.setChecked(config.floating_pet_enabled)
+        self._pet_btn.blockSignals(False)
         self._control_panel.update_config(config)
-        self._update_summary_styles()
+        self._refresh_toolbar_icons()
         self._render_cards()
-
-    def _update_summary_styles(self) -> None:
-        col = "#CBD5E1" if self._config.theme != "light" else "#334155"
-        for lbl in (self._sum_count_lbl, self._sum_lowest_lbl, self._sum_charge_lbl):
-            lbl.setStyleSheet(f"font-size: 11.5px; font-weight: 600; color: {col};")
 
     def update_devices(self, devices: list[DeviceInfo], updated_at: datetime) -> None:
         self._devices = list(devices)
@@ -229,13 +289,12 @@ class MainWindow(QMainWindow):
             else "--"
         )
         self._sum_count_lbl.setText(f"在线: {len(visible)} 台")
-        self._sum_lowest_lbl.setText(f"最低电量: {lowest_str}")
+        self._sum_lowest_lbl.setText(f"最低: {lowest_str}")
         self._sum_charge_lbl.setText(f"充电中: {chg_cnt}")
         self._subtitle_lbl.setText(
             f"已识别 {len(visible)} 台外设（{len(bat_devs)} 台支持实时电量） · 更新于 {updated_at.strftime('%H:%M:%S')}"
         )
 
-        # Preserve or auto-select first visible device
         visible_ids = [d.device_id for d in visible]
         if self._selected_id not in visible_ids:
             self._selected_id = visible_ids[0] if visible_ids else None
@@ -248,11 +307,69 @@ class MainWindow(QMainWindow):
     def set_device_params(self, device_id: str, params: list[DeviceParam]) -> None:
         self._control_panel.set_params(device_id, params)
 
+    def on_params_batch_applied(self, device_id: str, results: list[ControlResult]) -> None:
+        self._control_panel.on_batch_applied(device_id, results)
+        all_ok = all(r.ok for r in results) if results else True
+        if self._pending_after_save is not None:
+            cb = self._pending_after_save
+            self._pending_after_save = None
+            if all_ok:
+                cb()
+
     def show_control_result(self, result: ControlResult) -> None:
         self._toast.show_message(result.message, ok=result.ok)
 
     def show_toast(self, message: str, ok: bool = True) -> None:
         self._toast.show_message(message, ok=ok)
+
+    def has_unsaved_changes(self) -> bool:
+        return self._control_panel.has_unsaved_changes()
+
+    def confirm_unsaved_before(self, action_callback: Callable[[], None]) -> None:
+        """Guard device switching, reload, or exit when staged parameter changes exist."""
+        if not self._control_panel.has_unsaved_changes():
+            action_callback()
+            return
+
+        dirty_cnt = len(self._control_panel.dirty_changes())
+        box = QMessageBox(self)
+        box.setWindowTitle("有未保存的设备参数")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText(f"当前设备还有 {dirty_cnt} 项已修改参数尚未保存应用。")
+        box.setInformativeText("是否先保存并应用更改？")
+        save_btn = box.addButton("保存并继续", QMessageBox.ButtonRole.AcceptRole)
+        discard_btn = box.addButton("放弃更改", QMessageBox.ButtonRole.DestructiveRole)
+        cancel_btn = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(save_btn)
+        box.exec()
+
+        clicked = box.clickedButton()
+        if clicked is cancel_btn or clicked is None:
+            return
+        if clicked is discard_btn:
+            self._control_panel.discard_changes()
+            action_callback()
+            return
+        if clicked is save_btn:
+            self._pending_after_save = action_callback
+            self._control_panel.save_changes()
+
+    def select_device_and_show(self, device_id: str) -> None:
+        self.show_and_activate()
+        if self._selected_id == device_id:
+            return
+        self.confirm_unsaved_before(lambda: self._switch_to_device(device_id))
+
+    def _switch_to_device(self, device_id: str) -> None:
+        dev = next((d for d in self._devices if d.device_id == device_id), None)
+        if dev is None:
+            return
+        if self._active_filter is not None and dev.category != self._active_filter:
+            self._set_filter(None)
+        self._selected_id = device_id
+        for did, card in self._cards.items():
+            card.set_selected_state(did == device_id)
+        self._control_panel.set_device(dev, force_reload=False)
 
     def _visible_devices(self) -> list[DeviceInfo]:
         if self._config.show_wired_without_battery:
@@ -263,16 +380,22 @@ class MainWindow(QMainWindow):
             if not (d.battery_percent is None and d.connection == ConnectionType.WIRED)
         ]
 
-    def _clear_cards(self) -> None:
-        self._cards.clear()
-        while self._cards_layout.count() > 0:
-            item = self._cards_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.deleteLater()
+    def _remove_empty_card(self) -> None:
+        if self._empty_card is not None:
+            self._cards_layout.removeWidget(self._empty_card)
+            self._empty_card.deleteLater()
+            self._empty_card = None
+
+    def _ensure_tail_stretch(self) -> None:
+        # Remove any existing stretch items and ensure a single stretch at the end
+        for i in range(self._cards_layout.count() - 1, -1, -1):
+            item = self._cards_layout.itemAt(i)
+            if item is not None and item.widget() is None:
+                self._cards_layout.takeAt(i)
+        self._cards_layout.addStretch()
 
     def _render_cards(self) -> None:
-        self._clear_cards()
+        """In-place diff update of device cards: never rebuild existing cards on poll refreshes."""
         visible = self._visible_devices()
 
         counts = {
@@ -297,27 +420,46 @@ class MainWindow(QMainWindow):
         )
 
         if not filtered:
-            empty = QFrame()
-            empty.setObjectName("EmptyCard")
-            el = QVBoxLayout(empty)
-            el.setContentsMargins(20, 36, 20, 36)
-            el.setSpacing(8)
-            t1 = QLabel("未找到匹配的外设设备")
-            t1.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            t1.setStyleSheet("font-size: 14px; font-weight: 700;")
-            t2 = QLabel(
-                "请确保无线鼠标/耳机/键盘已开启电源、2.4GHz 接收器已插入，或蓝牙已完成配对连接。"
-            )
-            t2.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            t2.setWordWrap(True)
-            t2.setStyleSheet("font-size: 12px; color: #94A3B8;")
-            el.addWidget(t1)
-            el.addWidget(t2)
-            self._cards_layout.addWidget(empty)
-            self._cards_layout.addStretch()
+            for did, card in list(self._cards.items()):
+                self._cards_layout.removeWidget(card)
+                card.deleteLater()
+                self._cards.pop(did, None)
+
+            if self._empty_card is None:
+                empty = QFrame()
+                empty.setObjectName("EmptyCard")
+                el = QVBoxLayout(empty)
+                el.setContentsMargins(20, 36, 20, 36)
+                el.setSpacing(8)
+                t1 = QLabel("未找到匹配的外设设备")
+                t1.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                t1.setStyleSheet("font-size: 14px; font-weight: 700;")
+                t2 = QLabel(
+                    "请确保无线鼠标/耳机/键盘已开启电源、2.4GHz 接收器已插入，或蓝牙已完成配对连接。"
+                )
+                t2.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                t2.setWordWrap(True)
+                t2.setProperty("role", "muted")
+                el.addWidget(t1)
+                el.addWidget(t2)
+                self._empty_card = empty
+                self._cards_layout.insertWidget(0, empty)
+            self._ensure_tail_stretch()
             return
 
-        new_ids = {d.device_id for d in filtered}
+        self._remove_empty_card()
+
+        target_ids = [d.device_id for d in filtered]
+        target_set = set(target_ids)
+
+        # Remove cards no longer present in filtered list
+        for did in list(self._cards.keys()):
+            if did not in target_set:
+                card = self._cards.pop(did)
+                self._cards_layout.removeWidget(card)
+                card.deleteLater()
+
+        # Update existing cards in place or insert newly connected cards
         for idx, dev in enumerate(filtered):
             display_name = self._config.custom_names.get(dev.device_id, dev.name)
             custom_ico = self._config.custom_icons.get(dev.device_id, "")
@@ -325,35 +467,57 @@ class MainWindow(QMainWindow):
                 self._config.tray_mode == "pinned"
                 and self._config.pinned_device_id == dev.device_id
             )
-            is_new = dev.device_id not in self._known_ids
-            card = DeviceCard(
-                dev,
-                display_name=display_name,
-                custom_icon_path=custom_ico,
-                is_pinned=is_pinned,
-                is_selected=(dev.device_id == self._selected_id),
-                theme=self._config.theme,
-                animate_entrance=is_new,
-                entrance_delay_ms=min(idx * 45, 220),
-            )
-            card.selected.connect(self._on_card_selected)
-            card.pin_toggled.connect(self.pin_toggled.emit)
-            card.rename_requested.connect(self._prompt_rename)
-            card.reset_name_requested.connect(self.reset_device_name_requested.emit)
-            card.change_icon_requested.connect(self._prompt_change_icon)
-            card.reset_icon_requested.connect(self.reset_icon_requested.emit)
-            self._cards[dev.device_id] = card
-            self._cards_layout.addWidget(card)
+            is_selected = dev.device_id == self._selected_id
 
-        self._known_ids.update(new_ids)
-        self._cards_layout.addStretch()
+            existing = self._cards.get(dev.device_id)
+            if existing is not None:
+                existing.update_device(
+                    dev,
+                    display_name=display_name,
+                    custom_icon_path=custom_ico,
+                    is_pinned=is_pinned,
+                    is_selected=is_selected,
+                    theme=self._config.theme,
+                    initial=False,
+                )
+                cur_idx = self._cards_layout.indexOf(existing)
+                if cur_idx != idx:
+                    self._cards_layout.removeWidget(existing)
+                    self._cards_layout.insertWidget(idx, existing)
+            else:
+                is_new = dev.device_id not in self._known_ids
+                card = DeviceCard(
+                    dev,
+                    display_name=display_name,
+                    custom_icon_path=custom_ico,
+                    is_pinned=is_pinned,
+                    is_selected=is_selected,
+                    theme=self._config.theme,
+                    animate_entrance=is_new,
+                    entrance_delay_ms=min(idx * 40, 200),
+                )
+                card.selected.connect(self._on_card_selected)
+                card.pin_toggled.connect(self.pin_toggled.emit)
+                card.rename_requested.connect(self._prompt_rename)
+                card.reset_name_requested.connect(self.reset_device_name_requested.emit)
+                card.change_icon_requested.connect(self._prompt_change_icon)
+                card.reset_icon_requested.connect(self.reset_icon_requested.emit)
+                self._cards[dev.device_id] = card
+                self._cards_layout.insertWidget(idx, card)
+
+        self._known_ids.update(target_set)
+        self._ensure_tail_stretch()
 
     def _on_card_selected(self, device_id: str) -> None:
-        self._selected_id = device_id
-        for did, card in self._cards.items():
-            card.set_selected_state(did == device_id)
-        dev = next((d for d in self._devices if d.device_id == device_id), None)
-        self._control_panel.set_device(dev, force_reload=False)
+        if device_id == self._selected_id:
+            return
+        self.confirm_unsaved_before(lambda: self._switch_to_device(device_id))
+
+    def _on_panel_reload_requested(self, device: DeviceInfo) -> None:
+        if self._control_panel.has_unsaved_changes():
+            self.confirm_unsaved_before(self._control_panel.begin_reload)
+            return
+        self.reload_params_requested.emit(device)
 
     def _prompt_rename(self, device_id: str, current_name: str) -> None:
         new_name, ok = QInputDialog.getText(

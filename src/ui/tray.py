@@ -1,4 +1,4 @@
-"""Windows system tray controller with dynamic battery icon, menu, and toast alerts."""
+"""Windows system tray controller with dynamic battery icon, vector menu icons, and toast alerts."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
 
 from src.config import AppConfig
 from src.models import BatteryStatus, DeviceInfo
-from src.ui.icons import create_app_icon, create_tray_icon
+from src.ui.icons import create_app_icon, create_tray_icon, render_ui_icon
+from src.ui.theme import get_palette
 
 
 class TrayController(QObject):
@@ -21,6 +22,7 @@ class TrayController(QObject):
     refresh_requested = pyqtSignal()
     settings_requested = pyqtSignal()
     auto_start_toggled = pyqtSignal(bool)
+    floating_pet_toggled = pyqtSignal(bool)
     pin_device_requested = pyqtSignal(str)
     quit_requested = pyqtSignal()
 
@@ -77,7 +79,6 @@ class TrayController(QObject):
         else:
             self._tray.setIcon(create_app_icon())
 
-        # Windows NotifyIcon tooltip max length is 127 chars
         if not self._devices:
             tip = "外设电量监控\n未检测到外设"
         else:
@@ -99,12 +100,14 @@ class TrayController(QObject):
 
     def _rebuild_menu(self) -> None:
         self._menu.clear()
+        pal = get_palette(self._config.theme)
+        ic = pal["text_secondary"]
 
         if self._devices:
             for dev in self._devices:
                 name = self._display_name(dev)
                 if dev.battery_percent is not None:
-                    chg = " ⚡" if dev.status == BatteryStatus.CHARGING else ""
+                    chg = " (充电中)" if dev.status == BatteryStatus.CHARGING else ""
                     slp = " (休眠)" if dev.status == BatteryStatus.SLEEPING else ""
                     label = f"{dev.category.label} · {name}  —  {dev.battery_percent}%{chg}{slp}"
                     act = QAction(label, self._menu)
@@ -131,13 +134,19 @@ class TrayController(QObject):
             self._menu.addAction(empty_act)
             self._menu.addSeparator()
 
-        show_act = QAction("显示主窗口", self._menu)
+        show_act = QAction(render_ui_icon("open_window", 14, ic), "显示主窗口", self._menu)
         show_act.triggered.connect(self.show_window_requested.emit)
         self._menu.addAction(show_act)
 
-        refresh_act = QAction("立即刷新电量", self._menu)
+        refresh_act = QAction(render_ui_icon("refresh", 14, ic), "立即刷新电量", self._menu)
         refresh_act.triggered.connect(self.refresh_requested.emit)
         self._menu.addAction(refresh_act)
+
+        pet_act = QAction(render_ui_icon("pet", 14, ic), "显示桌面宠物悬浮窗", self._menu)
+        pet_act.setCheckable(True)
+        pet_act.setChecked(self._config.floating_pet_enabled)
+        pet_act.triggered.connect(self.floating_pet_toggled.emit)
+        self._menu.addAction(pet_act)
 
         auto_act = QAction("开机自启动", self._menu)
         auto_act.setCheckable(True)
@@ -145,13 +154,13 @@ class TrayController(QObject):
         auto_act.triggered.connect(self.auto_start_toggled.emit)
         self._menu.addAction(auto_act)
 
-        settings_act = QAction("设置与诊断...", self._menu)
+        settings_act = QAction(render_ui_icon("settings", 14, ic), "设置与诊断...", self._menu)
         settings_act.triggered.connect(self.settings_requested.emit)
         self._menu.addAction(settings_act)
 
         self._menu.addSeparator()
 
-        quit_act = QAction("退出程序", self._menu)
+        quit_act = QAction(render_ui_icon("close", 14, ic), "退出程序", self._menu)
         quit_act.triggered.connect(self.quit_requested.emit)
         self._menu.addAction(quit_act)
 

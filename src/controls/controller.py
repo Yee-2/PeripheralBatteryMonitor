@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 
@@ -18,16 +18,32 @@ from src.controls.system_input import (
 )
 from src.models import DeviceCategory, DeviceInfo
 
+_HARDWARE_PREFIXES = (
+    "logi_",
+    "mchose_",
+    "razer_",
+    "ss_",
+    "hx_",
+    "corsair_",
+    "rog_",
+    "compx_",
+)
+
 
 class DeviceControlService:
     """Aggregates hardware HID and Windows OS parameters for any peripheral."""
 
-    def read_device_params(self, device: DeviceInfo, config: Optional[AppConfig] = None) -> list[DeviceParam]:
+    def read_device_params(
+        self,
+        device: DeviceInfo,
+        config: Optional[AppConfig] = None,
+    ) -> list[DeviceParam]:
         params: list[DeviceParam] = []
+        cached = config.saved_param_cache.get(device.device_id, {}) if config else {}
 
-        # 1. Hardware vendor parameters (HID++ DPI/Polling, MCHOSE EQ, Razer, etc.)
+        # 1. Hardware vendor parameters (modular vendor adapters)
         try:
-            params.extend(read_hid_hardware_params(device))
+            params.extend(read_hid_hardware_params(device, cached_values=cached))
         except Exception:
             pass
 
@@ -44,8 +60,8 @@ class DeviceControlService:
 
         return params
 
-    def apply_device_param(self, device: DeviceInfo, key: str, value) -> ControlResult:
-        if key.startswith(("logi_", "mchose_", "razer_", "ss_", "hx_")):
+    def apply_device_param(self, device: DeviceInfo, key: str, value: Any) -> ControlResult:
+        if key.startswith(_HARDWARE_PREFIXES):
             return apply_hid_hardware_param(device, key, value)
         if key.startswith("audio_"):
             return apply_headset_audio_param(device.name, key, value)
@@ -55,23 +71,44 @@ class DeviceControlService:
             return apply_keyboard_system_param(key, value)
         return ControlResult(False, key, value, f"未知参数：{key}")
 
+    def apply_device_params_batch(
+        self,
+        device: DeviceInfo,
+        changes: dict[str, Any],
+    ) -> list[ControlResult]:
+        results: list[ControlResult] = []
+        for key, value in changes.items():
+            results.append(self.apply_device_param(device, key, value))
+        return results
+
 
 class ControlWorker(QObject):
     """Runs hardware/COM parameter reads and writes off the UI thread."""
 
     params_loaded = pyqtSignal(str, list)  # (device_id, list[DeviceParam])
     param_applied = pyqtSignal(str, object)  # (device_id, ControlResult)
+    params_batch_applied = pyqtSignal(str, list)  # (device_id, list[ControlResult])
 
-    def __init__(self, parent: Optional[QObject] = None) -> None:
+    def __init__(self, config: Optional[AppConfig] = None, parent: Optional[QObject] = None) -> None:
         super().__init__(parent)
         self._service = DeviceControlService()
+        self._config = config
+
+    @pyqtSlot(object)
+    def update_config(self, config: AppConfig) -> None:
+        self._config = config
 
     @pyqtSlot(object)
     def load_params(self, device: DeviceInfo) -> None:
-        params = self._service.read_device_params(device)
+        params = self._service.read_device_params(device, config=self._config)
         self.params_loaded.emit(device.device_id, params)
 
     @pyqtSlot(object, str, object)
-    def apply_param(self, device: DeviceInfo, key: str, value) -> None:
+    def apply_param(self, device: DeviceInfo, key: str, value: Any) -> None:
         res = self._service.apply_device_param(device, key, value)
         self.param_applied.emit(device.device_id, res)
+
+    @pyqtSlot(object, object)
+    def apply_params_batch(self, device: DeviceInfo, changes: dict) -> None:
+        results = self._service.apply_device_params_batch(device, dict(changes))
+        self.params_batch_applied.emit(device.device_id, results)

@@ -2,6 +2,7 @@ PyQt6
 Pillow
 pyinstaller
 pytest
+psutil
 pycaw
 comtypes
 winrt-runtime

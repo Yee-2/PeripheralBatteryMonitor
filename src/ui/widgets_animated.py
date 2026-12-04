@@ -1,4 +1,4 @@
-"""Custom 60fps animated PyQt6 widgets: CircularBatteryGauge, AnimatedProgressBar, LivePulseDot, AnimatedToggleSwitch, AnimatedToast."""
+"""Custom 60fps animated & wheel-safe PyQt6 widgets."""
 
 from __future__ import annotations
 
@@ -21,16 +21,22 @@ from PyQt6.QtGui import (
     QColor,
     QFont,
     QLinearGradient,
+    QMouseEvent,
     QPainter,
-    QPainterPath,
     QPen,
+    QWheelEvent,
 )
 from PyQt6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
+    QSlider,
+    QSpinBox,
+    QStyle,
+    QStyleOptionSlider,
     QWidget,
 )
 
@@ -38,8 +44,80 @@ from src.models import BatteryStatus
 from src.ui.icons import battery_color
 
 
+class NoWheelSlider(QSlider):
+    """QSlider that ignores wheel events so outer QScrollArea scrolls safely, and supports click-to-seek."""
+
+    def __init__(self, orientation: Qt.Orientation = Qt.Orientation.Horizontal, parent: Optional[QWidget] = None) -> None:
+        super().__init__(orientation, parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        event.ignore()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self.orientation() == Qt.Orientation.Horizontal:
+            opt = QStyleOptionSlider()
+            self.initStyleOption(opt)
+            sr = self.style().subControlRect(
+                QStyle.ComplexControl.CC_Slider,
+                opt,
+                QStyle.SubControl.SC_SliderHandle,
+                self,
+            )
+            pos = event.position().toPoint()
+            if not sr.contains(pos):
+                groove = self.style().subControlRect(
+                    QStyle.ComplexControl.CC_Slider,
+                    opt,
+                    QStyle.SubControl.SC_SliderGroove,
+                    self,
+                )
+                if groove.width() > 0:
+                    half = max(1, sr.width() // 2)
+                    span = max(1, groove.width() - sr.width())
+                    x = pos.x() - groove.x() - half
+                    val = QStyle.sliderValueFromPosition(
+                        self.minimum(),
+                        self.maximum(),
+                        max(0, min(span, x)),
+                        span,
+                        opt.upsideDown,
+                    )
+                    self.setValue(val)
+        super().mousePressEvent(event)
+
+
+class NoWheelSpinBox(QSpinBox):
+    """QSpinBox that ignores wheel events when unfocused so outer scroll areas never accidentally alter values."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if not self.hasFocus():
+            event.ignore()
+            return
+        super().wheelEvent(event)
+
+
+class NoWheelComboBox(QComboBox):
+    """QComboBox that ignores wheel events when unfocused."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        if not self.hasFocus():
+            event.ignore()
+            return
+        super().wheelEvent(event)
+
+
 class CircularBatteryGauge(QWidget):
-    """60fps smooth animated circular battery arc gauge with numeric roll and charging pulse."""
+    """60fps smooth animated circular battery arc gauge without flicker on identical-value refreshes."""
 
     def __init__(
         self,
@@ -55,11 +133,12 @@ class CircularBatteryGauge(QWidget):
         self._status: BatteryStatus = BatteryStatus.UNKNOWN
         self._pulse_phase: float = 0.0
         self._is_dark: bool = True
+        self._initialized: bool = False
 
         self.setFixedSize(size, size)
 
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(550)
+        self._anim.setDuration(480)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._on_anim_value)
 
@@ -68,16 +147,27 @@ class CircularBatteryGauge(QWidget):
         self._pulse_timer.timeout.connect(self._tick_pulse)
 
     def set_theme(self, is_dark: bool) -> None:
-        self._is_dark = is_dark
-        self.update()
+        if self._is_dark != is_dark:
+            self._is_dark = is_dark
+            self.update()
 
-    def set_state(self, percent: Optional[int], status: BatteryStatus) -> None:
-        self._status = status
+    def set_state(
+        self,
+        percent: Optional[int],
+        status: BatteryStatus,
+        animate: bool = True,
+    ) -> None:
         old_pct = self._target_pct
+        old_status = self._status
+        self._status = status
         self._target_pct = percent
 
         target = 100.0 if percent is None else float(max(0, min(100, percent)))
-        if old_pct != percent or abs(self._display_val - target) > 0.5:
+        if not self._initialized or not animate:
+            self._initialized = True
+            self._anim.stop()
+            self._display_val = target
+        elif old_pct != percent or abs(self._display_val - target) >= 0.5:
             self._anim.stop()
             self._anim.setStartValue(self._display_val if old_pct is not None else 0.0)
             self._anim.setEndValue(target)
@@ -91,14 +181,18 @@ class CircularBatteryGauge(QWidget):
         else:
             self._pulse_timer.stop()
             self._pulse_phase = 0.0
-        self.update()
+
+        if old_pct != percent or old_status != status or not self._initialized:
+            self.update()
+        else:
+            self.update()
 
     def _on_anim_value(self, val) -> None:
         self._display_val = float(val)
         self.update()
 
     def _tick_pulse(self) -> None:
-        self._pulse_phase = (self._pulse_phase + 0.14) % (math.tau)
+        self._pulse_phase = (self._pulse_phase + 0.14) % math.tau
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -111,19 +205,16 @@ class CircularBatteryGauge(QWidget):
         arc_rect = QRectF(pad, pad, s - 2 * pad, s - 2 * pad)
         accent = battery_color(self._target_pct, self._status)
 
-        # Outer charging pulse glow ring
         if self._status == BatteryStatus.CHARGING:
             alpha = int(45 + 45 * math.sin(self._pulse_phase))
             glow_col = QColor(accent.red(), accent.green(), accent.blue(), alpha)
             p.setPen(QPen(glow_col, self._stroke + 4.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(arc_rect, 0, 360 * 16)
 
-        # Track ring
         track_col = QColor("#1E293B") if self._is_dark else QColor("#E2E8F0")
         p.setPen(QPen(track_col, self._stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawArc(arc_rect, 0, 360 * 16)
 
-        # Active arc
         if self._target_pct is None and self._status == BatteryStatus.WIRED_POWER:
             span = 360.0
         else:
@@ -133,7 +224,6 @@ class CircularBatteryGauge(QWidget):
             p.setPen(QPen(accent, self._stroke, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             p.drawArc(arc_rect, 90 * 16, int(-span * 16))
 
-        # Center text
         fg = QColor("#F8FAFC") if self._is_dark else QColor("#0F172A")
         p.setPen(fg)
         if self._target_pct is None:
@@ -146,18 +236,18 @@ class CircularBatteryGauge(QWidget):
             txt = f"{shown}%" if s >= 70 else f"{shown}"
             fsize = max(10, int(s * (0.21 if s >= 70 else 0.27)))
             p.setFont(QFont("Microsoft YaHei UI", fsize, QFont.Weight.Bold))
-            y_shift = -s * 0.05 if (s >= 80 and self._status == BatteryStatus.CHARGING) else 0.0
+            y_shift = -s * 0.06 if (s >= 80 and self._status == BatteryStatus.CHARGING) else 0.0
             p.drawText(QRectF(0, y_shift, s, s), Qt.AlignmentFlag.AlignCenter, txt)
             if s >= 80 and self._status == BatteryStatus.CHARGING:
-                p.setPen(QColor("#FACC15"))
+                p.setPen(QColor("#F59E0B") if not self._is_dark else QColor("#FACC15"))
                 p.setFont(QFont("Microsoft YaHei UI", max(8, int(s * 0.11)), QFont.Weight.Bold))
-                p.drawText(QRectF(0, s * 0.62, s, s * 0.24), Qt.AlignmentFlag.AlignCenter, "⚡ 充电中")
+                p.drawText(QRectF(0, s * 0.63, s, s * 0.22), Qt.AlignmentFlag.AlignCenter, "充电中")
 
         p.end()
 
 
 class AnimatedProgressBar(QWidget):
-    """Smooth rounded battery progress bar with shimmer effect when charging."""
+    """Smooth rounded battery progress bar with shimmer when charging and zero flicker on steady refreshes."""
 
     def __init__(self, height: int = 7, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -167,9 +257,10 @@ class AnimatedProgressBar(QWidget):
         self._status: BatteryStatus = BatteryStatus.UNKNOWN
         self._shimmer_pos: float = -0.3
         self._is_dark: bool = True
+        self._initialized: bool = False
 
         self._anim = QVariantAnimation(self)
-        self._anim.setDuration(480)
+        self._anim.setDuration(420)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._on_val)
 
@@ -178,24 +269,42 @@ class AnimatedProgressBar(QWidget):
         self._shimmer_timer.timeout.connect(self._tick_shimmer)
 
     def set_theme(self, is_dark: bool) -> None:
-        self._is_dark = is_dark
-        self.update()
+        if self._is_dark != is_dark:
+            self._is_dark = is_dark
+            self.update()
 
-    def set_state(self, percent: Optional[int], status: BatteryStatus) -> None:
+    def set_state(
+        self,
+        percent: Optional[int],
+        status: BatteryStatus,
+        animate: bool = True,
+    ) -> None:
+        old_status = self._status
         self._status = status
         target = 100.0 if percent is None else float(max(0, min(100, percent)))
-        if abs(self._target_val - target) > 0.1 or self._display_val == 0.0:
+
+        if not self._initialized or not animate:
+            self._initialized = True
+            self._anim.stop()
+            self._target_val = target
+            self._display_val = target
+            self.update()
+        elif abs(self._target_val - target) >= 0.5:
             self._target_val = target
             self._anim.stop()
             self._anim.setStartValue(self._display_val)
             self._anim.setEndValue(target)
             self._anim.start()
+        elif old_status != status:
+            self.update()
+
         if status == BatteryStatus.CHARGING:
             if not self._shimmer_timer.isActive():
                 self._shimmer_timer.start()
         else:
-            self._shimmer_timer.stop()
-        self.update()
+            if self._shimmer_timer.isActive():
+                self._shimmer_timer.stop()
+                self._shimmer_pos = -0.3
 
     def _on_val(self, val) -> None:
         self._display_val = float(val)
@@ -276,10 +385,16 @@ class AnimatedToggleSwitch(QCheckBox):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._offset = 1.0 if self.isChecked() else 0.0
+        self._is_dark = True
         self._anim = QPropertyAnimation(self, b"thumb_offset", self)
         self._anim.setDuration(180)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.toggled.connect(self._animate_toggle)
+
+    def set_theme(self, is_dark: bool) -> None:
+        if self._is_dark != is_dark:
+            self._is_dark = is_dark
+            self.update()
 
     def sizeHint(self) -> QSize:
         return QSize(46, 24)
@@ -316,7 +431,7 @@ class AnimatedToggleSwitch(QCheckBox):
         y0 = (self.height() - h) / 2.0
         track_rect = QRectF(1, y0, w, h)
 
-        off_col = QColor("#334155")
+        off_col = QColor("#334155") if self._is_dark else QColor("#CBD5E1")
         on_col = QColor("#0EA5E9")
         r = int(off_col.red() + (on_col.red() - off_col.red()) * self._offset)
         g = int(off_col.green() + (on_col.green() - off_col.green()) * self._offset)
@@ -347,7 +462,7 @@ class AnimatedToast(QFrame):
         layout.setSpacing(8)
         self._dot = QLabel("●")
         self._label = QLabel("")
-        self._label.setStyleSheet("font-size: 12px; font-weight: 600;")
+        self._label.setStyleSheet("font-size: 12px; font-weight: 600; color: #F8FAFC;")
         layout.addWidget(self._dot)
         layout.addWidget(self._label)
 
@@ -362,7 +477,7 @@ class AnimatedToast(QFrame):
 
         self._hide_timer = QTimer(self)
         self._hide_timer.setSingleShot(True)
-        self._hide_timer.setInterval(2400)
+        self._hide_timer.setInterval(2600)
         self._hide_timer.timeout.connect(self._fade_out)
         self._hiding = False
 

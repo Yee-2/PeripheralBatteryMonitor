@@ -9,7 +9,7 @@ import sys
 import threading
 import traceback
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QMessageBox
@@ -20,6 +20,7 @@ from src.controls.models import ControlResult
 from src.core.hotplug import WinDeviceChangeFilter
 from src.core.monitor import DeviceMonitorWorker
 from src.single_instance import SingleInstanceGuard
+from src.ui.floating_pet import FloatingPetWidget
 from src.ui.icons import create_app_icon
 from src.ui.main_window import MainWindow
 from src.ui.settings_dialog import SettingsDialog
@@ -57,14 +58,16 @@ def _install_exception_hooks(logger: logging.Logger) -> None:
 
 
 class AppController(QObject):
-    """Coordinates MainWindow, TrayController, SettingsDialog, MonitorWorker, ControlWorker, and Config."""
+    """Coordinates MainWindow, FloatingPet, TrayController, SettingsDialog, MonitorWorker, and ControlWorker."""
 
     request_refresh = pyqtSignal()
     request_stop = pyqtSignal()
     request_config_update = pyqtSignal(object)
+    request_control_config_update = pyqtSignal(object)
     request_diagnostics = pyqtSignal()
     request_load_params = pyqtSignal(object)
     request_apply_param = pyqtSignal(object, str, object)
+    request_apply_params_batch = pyqtSignal(object, object)
 
     def __init__(self, app: QApplication, start_minimized: bool, logger: logging.Logger) -> None:
         super().__init__()
@@ -76,14 +79,16 @@ class AppController(QObject):
         self.guard = SingleInstanceGuard(self)
         self.window = MainWindow(self.config)
         self.tray = TrayController(self.config)
+        self.floating_pet = FloatingPetWidget(self.config)
         self._active_settings_dialog: Optional[SettingsDialog] = None
+        self._pending_threshold_results: dict[str, ControlResult] = {}
 
         self.worker_thread = QThread()
         self.worker = DeviceMonitorWorker(self.config)
         self.worker.moveToThread(self.worker_thread)
 
         self.control_thread = QThread()
-        self.control_worker = ControlWorker()
+        self.control_worker = ControlWorker(self.config)
         self.control_worker.moveToThread(self.control_thread)
 
         self._hotplug_filter = WinDeviceChangeFilter(self.request_refresh.emit)
@@ -104,13 +109,18 @@ class AppController(QObject):
         self.worker.diagnostics_ready.connect(self._on_diagnostics_ready)
         self.worker.scan_error.connect(self._on_scan_error)
 
+        self.request_control_config_update.connect(self.control_worker.update_config)
         self.request_load_params.connect(self.control_worker.load_params)
         self.request_apply_param.connect(self.control_worker.apply_param)
+        self.request_apply_params_batch.connect(self.control_worker.apply_params_batch)
         self.control_worker.params_loaded.connect(self.window.set_device_params)
         self.control_worker.param_applied.connect(self._on_param_applied)
+        self.control_worker.params_batch_applied.connect(self._on_params_batch_applied)
 
         self.window.refresh_requested.connect(self.request_refresh.emit)
         self.window.settings_requested.connect(self.open_settings)
+        self.window.floating_pet_toggled.connect(self._on_floating_pet_toggled)
+        self.window.theme_toggle_requested.connect(self._on_theme_toggle)
         self.window.pin_toggled.connect(self._on_pin_toggled)
         self.window.rename_device_requested.connect(self._on_rename_device)
         self.window.reset_device_name_requested.connect(self._on_reset_name)
@@ -119,15 +129,23 @@ class AppController(QObject):
         self.window.device_threshold_changed.connect(self._on_device_threshold_changed)
         self.window.reload_params_requested.connect(self.request_load_params.emit)
         self.window.param_apply_requested.connect(self.request_apply_param.emit)
+        self.window.params_save_requested.connect(self._on_params_save_requested)
         self.window.minimized_to_tray.connect(self.tray.show_minimized_hint)
+
+        self.floating_pet.device_selected.connect(self.window.select_device_and_show)
+        self.floating_pet.open_main_requested.connect(self.window.show_and_activate)
+        self.floating_pet.refresh_requested.connect(self.request_refresh.emit)
+        self.floating_pet.close_requested.connect(lambda: self._on_floating_pet_toggled(False))
+        self.floating_pet.config_changed.connect(self._apply_config)
 
         self.tray.toggle_window_requested.connect(self.window.toggle_visibility)
         self.tray.show_window_requested.connect(self.window.show_and_activate)
         self.tray.refresh_requested.connect(self.request_refresh.emit)
         self.tray.settings_requested.connect(self.open_settings)
+        self.tray.floating_pet_toggled.connect(self._on_floating_pet_toggled)
         self.tray.auto_start_toggled.connect(self._on_auto_start_toggled)
         self.tray.pin_device_requested.connect(self._on_tray_pin_clicked)
-        self.tray.quit_requested.connect(self.shutdown)
+        self.tray.quit_requested.connect(self._request_quit)
 
         self.guard.show_requested.connect(self.window.show_and_activate)
 
@@ -140,6 +158,9 @@ class AppController(QObject):
         self.control_thread.start()
         self.worker_thread.start()
 
+        if self.config.floating_pet_enabled:
+            self.floating_pet.set_enabled(True)
+
         if self._start_minimized:
             self.window.hide()
         else:
@@ -149,6 +170,7 @@ class AppController(QObject):
     def _on_devices_updated(self, devices, updated_at) -> None:
         self.window.update_devices(devices, updated_at)
         self.tray.update_devices(devices)
+        self.floating_pet.update_devices(devices)
 
     def _on_scan_error(self, err: str) -> None:
         self.window.set_scanning(False)
@@ -156,6 +178,79 @@ class AppController(QObject):
 
     def _on_param_applied(self, _device_id: str, result: ControlResult) -> None:
         self.window.show_control_result(result)
+
+    def _on_params_save_requested(self, device, changes: dict[str, Any]) -> None:
+        if not changes:
+            return
+        pending = dict(changes)
+        if "device_low_threshold" in pending:
+            thresh = int(pending.pop("device_low_threshold"))
+            if thresh <= 0:
+                self.config.device_low_thresholds.pop(device.device_id, None)
+            else:
+                self.config.device_low_thresholds[device.device_id] = thresh
+            self._apply_config(self.config)
+            self._pending_threshold_results[device.device_id] = ControlResult(
+                True,
+                "device_low_threshold",
+                thresh,
+                "已更新单设备低电量阈值",
+            )
+
+        if pending:
+            self.request_apply_params_batch.emit(device, pending)
+        else:
+            thresh_res = self._pending_threshold_results.pop(device.device_id, None)
+            results = [thresh_res] if thresh_res else []
+            self.window.on_params_batch_applied(device.device_id, results)
+            if thresh_res:
+                self.window.show_toast(thresh_res.message, ok=True)
+
+    def _on_params_batch_applied(self, device_id: str, results: list[ControlResult]) -> None:
+        all_results = list(results)
+        thresh_res = self._pending_threshold_results.pop(device_id, None)
+        if thresh_res is not None:
+            all_results.append(thresh_res)
+
+        cache_updated = False
+        dev_cache = self.config.saved_param_cache.setdefault(device_id, {})
+        for res in results:
+            if res.ok:
+                dev_cache[res.key] = res.value
+                cache_updated = True
+        if cache_updated:
+            save_config(self.config)
+            self.request_control_config_update.emit(self.config)
+
+        self.window.on_params_batch_applied(device_id, all_results)
+
+        ok_cnt = sum(1 for r in all_results if r.ok)
+        fail_items = [r for r in all_results if not r.ok]
+        if not fail_items:
+            self.window.show_toast(f"已保存并应用 {ok_cnt} 项设置", ok=True)
+        elif ok_cnt == 0:
+            self.window.show_toast(f"保存失败：{fail_items[0].message}", ok=False)
+        else:
+            self.window.show_toast(
+                f"已保存 {ok_cnt} 项，{len(fail_items)} 项失败：{fail_items[0].message}",
+                ok=False,
+            )
+
+    def _on_floating_pet_toggled(self, enabled: bool) -> None:
+        self.config.floating_pet_enabled = bool(enabled)
+        self._apply_config(self.config)
+        self.window.show_toast(
+            "已开启桌面宠物悬浮窗" if enabled else "已隐藏桌面宠物悬浮窗",
+            ok=True,
+        )
+
+    def _on_theme_toggle(self) -> None:
+        self.config.theme = "light" if self.config.theme == "dark" else "dark"
+        self._apply_config(self.config)
+        self.window.show_toast(
+            "已切换为浅色主题" if self.config.theme == "light" else "已切换为深色主题",
+            ok=True,
+        )
 
     def _on_pin_toggled(self, device_id: str, checked: bool) -> None:
         if checked:
@@ -251,10 +346,21 @@ class AppController(QObject):
         self.app.setStyleSheet(get_stylesheet(cfg.theme))
         self.window.update_config(cfg)
         self.tray.update_config(cfg)
+        self.floating_pet.update_config(cfg)
         self.request_config_update.emit(cfg)
+        self.request_control_config_update.emit(cfg)
+
+    def _request_quit(self) -> None:
+        if self.window.has_unsaved_changes():
+            self.window.show_and_activate()
+            self.window.confirm_unsaved_before(self.shutdown)
+            return
+        self.shutdown()
 
     def shutdown(self) -> None:
         self.window.prepare_force_quit()
+        self.floating_pet.set_enabled(False)
+        self.floating_pet.close()
         self.app.removeNativeEventFilter(self._hotplug_filter)
         self.request_stop.emit()
         self.worker_thread.quit()
