@@ -1217,7 +1217,8 @@ class FloatingPetWidget(QWidget):
         lock_act.triggered.connect(self._set_lock_pos)
         menu.addAction(lock_act)
 
-        peek_act = QAction("贴边后自动半隐", menu)
+        peek_act = QAction("贴边自动收起桌宠", menu)
+        peek_act.setToolTip("收起后仅显示设备电量条，悬停电量条恢复完整桌宠")
         peek_act.setCheckable(True)
         peek_act.setEnabled(is_dock)
         peek_act.setChecked(self._config.floating_pet_auto_peek)

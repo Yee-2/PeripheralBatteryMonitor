@@ -223,7 +223,7 @@ class SettingsDialog(QDialog):
         pl.addWidget(
             _make_setting_card(
                 "开启/关闭桌宠",
-                "关闭后桌面不再显示宠物、设备弹窗或浮动电量条；后台监控与系统托盘照常运行",
+                "关闭后桌面不显示桌宠、紧凑电量条或设备面板；后台监控与系统托盘照常运行",
                 self._pet_enabled_chk,
             )
         )
@@ -246,8 +246,8 @@ class SettingsDialog(QDialog):
         self._pet_auto_peek_chk.setCheckedNoAnim(self._config.floating_pet_auto_peek)
         pl.addWidget(
             _make_setting_card(
-                "贴边后自动半隐收边",
-                "贴靠左/右边缘且鼠标离开 1.5 秒后自动缩进半个身位减少遮挡",
+                "贴边自动收起桌宠",
+                "贴靠任一屏幕边缘并离开 1.5 秒后，仅显示设备电量条；悬停电量条可恢复完整桌宠。固定位置模式下不执行自动收起",
                 self._pet_auto_peek_chk,
             )
         )

@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QPoint, QPointF, QRect, QSize, Qt
 from PyQt6.QtGui import QEnterEvent, QWheelEvent
-from PyQt6.QtWidgets import QApplication, QPushButton
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
 
 from src.config import AppConfig, clone_config, load_config, save_config
 from src.controls.hid_controls import (
@@ -889,6 +889,62 @@ def test_config_persistence_and_floating_pet_behavior(tmp_path: Path) -> None:
     assert dlg._tabs.count() == 4
     dlg.close()
     pet.close()
+
+
+def test_toolbar_controls_share_height_and_icon_size() -> None:
+    app = _ensure_qapp()
+    window = MainWindow(AppConfig(floating_pet_enabled=True))
+    window.show()
+    app.processEvents()
+
+    buttons = (
+        window._pet_btn,
+        window._theme_btn,
+        window._refresh_btn,
+        window._settings_btn,
+        window._hide_btn,
+    )
+    assert all(button.height() == 40 for button in buttons)
+    assert window._theme_btn.size() == QSize(40, 40)
+    assert window._hide_btn.size() == QSize(40, 40)
+    assert all(button.iconSize() == QSize(16, 16) for button in buttons)
+    window.close()
+
+
+def test_pet_settings_save_mode_and_auto_hide_values() -> None:
+    _ensure_qapp()
+    dialog = SettingsDialog(
+        AppConfig(
+            floating_pet_enabled=True,
+            floating_pet_mode="edge_dock",
+            floating_pet_auto_peek=False,
+        )
+    )
+    saved = []
+    dialog.config_saved.connect(saved.append)
+
+    dialog._pet_mode_combo.setCurrentIndex(dialog._pet_mode_combo.findData("fixed"))
+    dialog._pet_auto_peek_chk.setCheckedNoAnim(True)
+    dialog._pet_enabled_chk.setCheckedNoAnim(False)
+    dialog._save_and_accept()
+
+    assert saved
+    assert saved[0].floating_pet_mode == "fixed"
+    assert saved[0].floating_pet_auto_peek is True
+    assert saved[0].floating_pet_enabled is False
+    dialog.close()
+
+
+def test_auto_hide_setting_copy_describes_compact_rail() -> None:
+    _ensure_qapp()
+    dialog = SettingsDialog(AppConfig())
+    labels = {label.text() for label in dialog.findChildren(QLabel)}
+    dialog_copy = " ".join(labels)
+
+    assert "贴边自动收起桌宠" in dialog_copy
+    assert "仅显示设备电量条" in dialog_copy
+    assert "悬停电量条可恢复完整桌宠" in dialog_copy
+    dialog.close()
 
 
 def _make_rail_devices(count: int = 3) -> list[DeviceInfo]:
