@@ -69,6 +69,26 @@ def clamp_rect_to_screen(win_rect: QRect, avail_rect: QRect, margin: int = 8) ->
     return QPoint(x, y)
 
 
+def select_available_geometry_for_rect(
+    win_rect: QRect,
+    screens: list[tuple[QRect, QRect]],
+    fallback_rect: QRect,
+) -> QRect:
+    """Choose the available geometry for the screen nearest a saved window rectangle."""
+    if not screens:
+        return fallback_rect
+
+    center = win_rect.center()
+
+    def distance_sq(screen: tuple[QRect, QRect]) -> int:
+        geometry, _available = screen
+        dx = max(geometry.left() - center.x(), 0, center.x() - geometry.right())
+        dy = max(geometry.top() - center.y(), 0, center.y() - geometry.bottom())
+        return dx * dx + dy * dy
+
+    return min(screens, key=distance_sq)[1]
+
+
 def compute_edge_snap_target(
     win_rect: QRect,
     avail_rect: QRect,
@@ -583,9 +603,10 @@ class FloatingPetWidget(QWidget):
         self.setWindowOpacity(max(0.4, min(1.0, float(self._config.floating_pet_opacity))))
 
     def _restore_position(self) -> None:
-        avail = self._current_avail_rect()
         if self._config.floating_pet_x == -1 and self._config.floating_pet_y == -1:
             # First-run default: bottom-right, while preserving the selected dock edge.
+            primary = QGuiApplication.primaryScreen()
+            avail = primary.availableGeometry() if primary is not None else self._current_avail_rect()
             x = avail.right() - self.width() - 8
             y = avail.bottom() - self.height() - 56
             initial_rect = QRect(x, y, self.width(), self.height())
@@ -604,6 +625,15 @@ class FloatingPetWidget(QWidget):
             return
 
         rect = QRect(self._config.floating_pet_x, self._config.floating_pet_y, self.width(), self.height())
+        app = QGuiApplication.instance()
+        screens = (
+            [(screen.geometry(), screen.availableGeometry()) for screen in app.screens()]
+            if app is not None
+            else []
+        )
+        primary = QGuiApplication.primaryScreen()
+        fallback = primary.availableGeometry() if primary is not None else self._current_avail_rect()
+        avail = select_available_geometry_for_rect(rect, screens, fallback)
         if self._config.floating_pet_mode == "edge_dock":
             target, edge = compute_edge_snap_target(
                 rect,
@@ -741,9 +771,11 @@ class FloatingPetWidget(QWidget):
             if d.battery_percent is not None and d.battery_percent <= thresh:
                 return PetMood.LOW_BATTERY
 
-        if self._devices and not online_devices:
+        if not self._devices or all(d.status == BatteryStatus.SLEEPING for d in self._devices):
+            return PetMood.SLEEPING
+        if not online_devices:
             return PetMood.OFFLINE
-        if not self._devices or all(d.status == BatteryStatus.SLEEPING for d in online_devices):
+        if all(d.status == BatteryStatus.SLEEPING for d in online_devices):
             return PetMood.SLEEPING
 
         bat_vals = [d.battery_percent for d in online_bat if d.battery_percent is not None]
@@ -753,10 +785,13 @@ class FloatingPetWidget(QWidget):
 
     def _build_render_state(self) -> PetRenderState:
         mood = self.current_mood()
-        bat_devs = [d for d in self._devices if d.battery_percent is not None]
-        online_bat = [d for d in bat_devs if d.is_online]
-        pool = online_bat or bat_devs
-        lowest_dev = min(pool, key=lambda d: d.battery_percent if d.battery_percent is not None else 999) if pool else None
+        online_bat = [
+            d for d in self._devices if d.is_online and d.battery_percent is not None
+        ]
+        lowest_dev = min(
+            online_bat,
+            key=lambda d: d.battery_percent if d.battery_percent is not None else 999,
+        ) if online_bat else None
         lowest_pct = lowest_dev.battery_percent if lowest_dev else None
         charging_cnt = sum(1 for d in self._devices if d.is_online and d.status == BatteryStatus.CHARGING)
 
@@ -764,6 +799,9 @@ class FloatingPetWidget(QWidget):
         if lowest_dev is not None and lowest_pct is not None:
             accent = battery_color(lowest_pct, lowest_dev.status)
             summary = f"{lowest_pct}%" if charging_cnt == 0 else f"⚡ {lowest_pct}%"
+        elif self._devices and all(d.status == BatteryStatus.SLEEPING for d in self._devices):
+            accent = QColor("#94A3B8")
+            summary = "休眠"
         elif self._devices and not online_devices:
             accent = QColor("#94A3B8")
             summary = "离线"

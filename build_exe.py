@@ -13,6 +13,24 @@ ROOT = Path(__file__).resolve().parent
 CSC_EXE = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
 
 
+def _pyinstaller_environment() -> dict[str, str]:
+    """Keep unrelated tools on the host PATH from shadowing Qt runtime DLLs."""
+    env = os.environ.copy()
+    system_root = Path(env.get("SystemRoot", r"C:\Windows"))
+    qt_bin = Path(sys.prefix) / "Lib" / "site-packages" / "PyQt6" / "Qt6" / "bin"
+    candidates = (
+        Path(sys.executable).parent,
+        Path(sys.prefix),
+        Path(sys.base_prefix),
+        system_root / "System32",
+        system_root,
+        system_root / "System32" / "Wbem",
+        qt_bin,
+    )
+    env["PATH"] = os.pathsep.join(str(path) for path in candidates if path.is_dir())
+    return env
+
+
 def _generate_assets() -> tuple[Path, list[Path]]:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PyQt6.QtWidgets import QApplication
@@ -94,7 +112,7 @@ def _run_pyinstaller(ico_path: Path) -> Path:
         str(ROOT / "app.py"),
     ]
     print("Running PyInstaller (--onedir)...")
-    proc = subprocess.run(cmd, cwd=str(ROOT))
+    proc = subprocess.run(cmd, cwd=str(ROOT), env=_pyinstaller_environment())
     if proc.returncode != 0:
         raise RuntimeError(f"PyInstaller failed with exit code {proc.returncode}")
     return target_dir

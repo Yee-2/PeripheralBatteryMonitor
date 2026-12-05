@@ -23,7 +23,7 @@ namespace PeripheralBatteryMonitorSetup
     internal static class SetupProgram
     {
         internal const string AppDisplayName = "外设电量监控";
-        internal const string AppVersion = "3.0.3";
+        internal const string AppVersion = "3.0.4";
         internal const string ExeName = "PeripheralBatteryMonitor.exe";
         internal const string UninstName = "Uninstall.exe";
         private const string RegRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";

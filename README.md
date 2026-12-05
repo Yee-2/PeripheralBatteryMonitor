@@ -1,4 +1,4 @@
-# 外设电量监控 · Peripheral Battery Monitor v3.0
+# 外设电量监控 · Peripheral Battery Monitor v3.0.4
 
 一款轻量、高颜值、支持丰富交互动效与参数控制的 Windows 外设实时监控桌面程序，支持同时监控 **鼠标 / 耳机 / 键盘** 的电量，兼容 **蓝牙、2.4GHz 无线接收器、USB 有线** 三种连接模式，配备 **桌面宠物悬浮窗** 与 **图形化安装向导**（支持快捷方式、开机自启、托盘常驻与一键正规卸载）。
 
@@ -7,9 +7,9 @@
 ## GitHub 一键下载
 
 - **方式一（推荐 · 直接下载 Windows 安装包）**：  
-  👉 [**点击直接下载 PeripheralBatteryMonitor_Setup.exe**](https://github.com/Yee-2/PeripheralBatteryMonitor/raw/main/dist/PeripheralBatteryMonitor_Setup.exe)
+  👉 [**下载最新安装包 PeripheralBatteryMonitor_Setup.exe**](https://github.com/Yee-2/PeripheralBatteryMonitor/releases/latest/download/PeripheralBatteryMonitor_Setup.exe)
 - **方式二（GitHub Releases 发行版页面 · 含安装版与免安装绿色压缩包）**：  
-  👉 [**前往 GitHub Releases 最新版本页面**](https://github.com/Yee-2/PeripheralBatteryMonitor/releases/latest)（提供 `PeripheralBatteryMonitor_Setup.exe` 与 `PeripheralBatteryMonitor_Portable_win64.zip`）
+  👉 [**前往 GitHub Releases 最新版本页面**](https://github.com/Yee-2/PeripheralBatteryMonitor/releases/latest)（提供安装版、免安装版与 SHA256 校验文件）
 
 ---
 
@@ -25,16 +25,17 @@
 安装向导静默参数（可选）：`/S`（静默安装）、`/D=<目录>`、`/NOSHORTCUTS`、`/NOAUTOSTART`、`/NORUN`。
 
 ### 方式二：免安装直接运行
-下载 Releases 中的 `PeripheralBatteryMonitor_Portable_win64.zip` 解压后，直接运行 `PeripheralBatteryMonitor.exe`。
+下载 [最新便携版压缩包](https://github.com/Yee-2/PeripheralBatteryMonitor/releases/latest/download/PeripheralBatteryMonitor_Portable_win64.zip)，解压后直接运行 `PeripheralBatteryMonitor.exe`。
 
 ---
 
-## v3.0 核心特性
+## v3.0.4 核心特性
 
 1. **桌面宠物形态电量悬浮窗（Desktop Pet）**
-   - 置顶透明高 DPI 矢量赛博萌宠，根据电量健康 / 中等 / 低电量预警 / 充电中 / 休眠切换表情与粒子动效
-   - 悬停或单击展开所有已连接设备详细电量列表，点击设备即可直达控制面板
-   - 默认 **屏幕边缘贴靠（拖拽自动吸附最近边缘）**，支持切换 **固定位置**、**锁定位置防误拖**、**贴边自动半隐** 与自定义透明度/缩放
+   - 置顶透明高 DPI 矢量赛博萌宠，按正常、低电量、充电、离线和休眠状态切换表情
+   - 贴边自动收起时只显示紧凑电量条；每台无线设备都有分类图标和独立电量格，四边均支持收起，悬停电量条恢复桌宠
+   - 单击弹跳、双击打开设备电量面板，并支持悬停目光反馈；面板中的设备入口可直达控制面板
+   - 默认 **屏幕边缘贴靠（拖拽自动吸附最近边缘）**，支持切换 **固定位置**、**锁定位置防误拖**、关闭桌宠和自定义透明度/缩放
 2. **商业级双栏界面与高 DPI 矢量图标体系**
    - 顶部实时监控脉搏点 + 全局状态摘要胶囊 + 桌宠开关 & 深/浅主题一键切换按钮
    - 60fps 平滑扫动环形表盘与就地 Diff 无闪烁刷新（自动/手动刷新进度条零回零跳动）

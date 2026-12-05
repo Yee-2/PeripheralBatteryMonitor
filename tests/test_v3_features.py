@@ -83,6 +83,7 @@ from src.ui.floating_pet import (
     clamp_rect_to_screen,
     compute_edge_snap_target,
     compute_popup_position,
+    select_available_geometry_for_rect,
 )
 from src.ui.icons import render_ui_icon, render_ui_pixmap
 from src.ui.main_window import MainWindow
@@ -688,6 +689,54 @@ def test_current_mood_handles_offline_devices() -> None:
     pet.close()
 
 
+def test_current_mood_handles_cached_sleeping_devices() -> None:
+    _ensure_qapp()
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=True))
+    pet.update_devices(
+        [
+            DeviceInfo(
+                device_id="2g:sleeping",
+                name="Sleeping Headset",
+                brand="Generic",
+                category=DeviceCategory.HEADSET,
+                connection=ConnectionType.WIRELESS_24G,
+                battery_percent=61,
+                status=BatteryStatus.SLEEPING,
+                is_online=False,
+            )
+        ]
+    )
+
+    assert pet.current_mood() == PetMood.SLEEPING
+    assert pet._build_render_state().summary_text == "休眠"
+    pet.close()
+
+
+def test_offline_pet_summary_does_not_show_stale_battery() -> None:
+    _ensure_qapp()
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=True))
+    pet.update_devices(
+        [
+            DeviceInfo(
+                device_id="bt:offline-battery",
+                name="Disconnected Mouse",
+                brand="Generic",
+                category=DeviceCategory.MOUSE,
+                connection=ConnectionType.BLUETOOTH,
+                battery_percent=74,
+                status=BatteryStatus.DISCHARGING,
+                is_online=False,
+            )
+        ]
+    )
+
+    state = pet._build_render_state()
+    assert state.mood == PetMood.OFFLINE
+    assert state.lowest_percent is None
+    assert state.summary_text == "离线"
+    pet.close()
+
+
 def test_render_state_clamps_gaze_offset() -> None:
     state = PetRenderState(
         mood=PetMood.CALM,
@@ -1102,6 +1151,26 @@ def test_compact_edge_position_handles_negative_origin_display() -> None:
 
         assert snapped_edge == edge
         assert avail.contains(result)
+
+
+def test_saved_position_selects_negative_origin_display() -> None:
+    left_screen = QRect(-1600, -100, 1600, 900)
+    left_available = QRect(-1600, -100, 1600, 860)
+    primary_screen = QRect(0, 0, 1920, 1080)
+    primary_available = QRect(0, 0, 1920, 1040)
+    screens = [
+        (primary_screen, primary_available),
+        (left_screen, left_available),
+    ]
+    saved_window = QRect(-1510, 360, 96, 114)
+
+    selected = select_available_geometry_for_rect(
+        saved_window,
+        screens,
+        primary_available,
+    )
+
+    assert selected == left_available
 
 
 def test_battery_rail_layout_orients_cells_for_all_edges() -> None:
