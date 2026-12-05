@@ -546,7 +546,7 @@ def test_auto_peek_restarts_after_popup_closes_after_timeout() -> None:
     # Simulate the one-shot timer expiring while the device popup is still open.
     pet._peek_timer.stop()
     pet._enter_peek()
-    assert not pet._peek_hidden
+    assert not pet._compact_mode
 
     pet._maybe_hide_popup()
     app.processEvents()
@@ -568,11 +568,11 @@ def test_switching_to_fixed_mode_exits_peek() -> None:
     pet.show()
     app.processEvents()
     pet._peek_timer.stop()
-    pet._peek_hidden = True
+    pet._set_compact_mode(True, animate=False)
     cfg = clone_config(pet._config)
     cfg.floating_pet_mode = "fixed"
     pet.update_config(cfg)
-    still_peeking = pet._peek_hidden
+    still_peeking = pet._compact_mode
     pet.close()
 
     assert not still_peeking
@@ -694,8 +694,12 @@ def test_config_persistence_and_floating_pet_behavior(tmp_path: Path) -> None:
     assert edge_r == "right"
     assert pt_r.x() == 1920 - 96 - 8
 
-    pt_peek, _ = compute_edge_snap_target(QRect(1816, 400, 96, 114), avail, peek_hidden=True, forced_edge="right")
-    assert pt_peek.x() > pt_r.x()
+    compact_rect = QRect(1816, 400, 40, 48)
+    pt_compact, edge_compact = compute_edge_snap_target(
+        compact_rect, avail, forced_edge="right"
+    )
+    assert edge_compact == "right"
+    assert pt_compact.x() == 1920 - compact_rect.width() - 8
 
     pt_l, edge_l = compute_edge_snap_target(QRect(12, 300, 96, 114), avail)
     assert edge_l == "left" and pt_l.x() == 8
@@ -787,6 +791,162 @@ def test_config_persistence_and_floating_pet_behavior(tmp_path: Path) -> None:
     assert dlg._tabs.count() == 4
     dlg.close()
     pet.close()
+
+
+def _make_rail_devices(count: int = 3) -> list[DeviceInfo]:
+    categories = (
+        DeviceCategory.MOUSE,
+        DeviceCategory.KEYBOARD,
+        DeviceCategory.HEADSET,
+        DeviceCategory.OTHER,
+    )
+    return [
+        DeviceInfo(
+            device_id=f"bt:rail-{index}",
+            name=f"Wireless Device {index}",
+            brand="Generic",
+            category=categories[index % len(categories)],
+            connection=ConnectionType.BLUETOOTH,
+            battery_percent=90 - index * 17,
+            status=BatteryStatus.DISCHARGING,
+        )
+        for index in range(count)
+    ]
+
+
+def test_auto_hide_enters_compact_mode_for_all_edges() -> None:
+    app = _ensure_qapp()
+    for edge, orientation in (
+        ("left", "vertical"),
+        ("right", "vertical"),
+        ("top", "horizontal"),
+        ("bottom", "horizontal"),
+    ):
+        pet = FloatingPetWidget(
+            AppConfig(
+                floating_pet_enabled=True,
+                floating_pet_auto_peek=True,
+                floating_pet_mode="edge_dock",
+                floating_pet_dock_edge=edge,
+            )
+        )
+        pet.update_devices(_make_rail_devices())
+        pet.show()
+        app.processEvents()
+        pet._peek_timer.stop()
+        pet._enter_peek()
+        app.processEvents()
+
+        assert pet._compact_mode
+        assert pet._rail_layout.orientation == orientation
+        assert pet.size() != QSize(pet.BASE_WIDTH, pet.BASE_HEIGHT)
+        pet.close()
+
+
+def test_hovering_compact_rail_restores_full_pet_size() -> None:
+    app = _ensure_qapp()
+    from PyQt6.QtTest import QTest
+
+    pet = FloatingPetWidget(
+        AppConfig(
+            floating_pet_enabled=True,
+            floating_pet_auto_peek=True,
+            floating_pet_mode="edge_dock",
+            floating_pet_dock_edge="right",
+        )
+    )
+    pet.update_devices(_make_rail_devices())
+    pet.show()
+    app.processEvents()
+    pet._peek_timer.stop()
+    pet._enter_peek()
+    assert pet._compact_mode
+
+    QTest.mouseMove(pet, pet.rect().center())
+    app.processEvents()
+
+    assert not pet._compact_mode
+    assert pet.size() == QSize(pet.BASE_WIDTH, pet.BASE_HEIGHT)
+    pet.close()
+
+
+def test_compact_device_updates_rebuild_all_rail_items() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(
+        AppConfig(
+            floating_pet_enabled=True,
+            floating_pet_auto_peek=True,
+            floating_pet_mode="edge_dock",
+            floating_pet_dock_edge="left",
+        )
+    )
+    pet.show()
+    app.processEvents()
+    pet._peek_timer.stop()
+    pet._enter_peek()
+    pet.update_devices(_make_rail_devices(5))
+
+    assert pet._compact_mode
+    assert len(pet._rail_layout.item_rects) == 5
+    pet.close()
+
+
+def test_fixed_mode_and_auto_peek_off_keep_full_pet() -> None:
+    _ensure_qapp()
+    for config in (
+        AppConfig(
+            floating_pet_enabled=True,
+            floating_pet_auto_peek=True,
+            floating_pet_mode="fixed",
+        ),
+        AppConfig(
+            floating_pet_enabled=True,
+            floating_pet_auto_peek=False,
+            floating_pet_mode="edge_dock",
+        ),
+    ):
+        pet = FloatingPetWidget(config)
+        pet._enter_peek()
+        assert not pet._compact_mode
+        assert pet.size() == QSize(pet.BASE_WIDTH, pet.BASE_HEIGHT)
+        pet.close()
+
+
+def test_disabling_pet_hides_compact_rail_and_popup() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(
+        AppConfig(
+            floating_pet_enabled=True,
+            floating_pet_auto_peek=True,
+            floating_pet_mode="edge_dock",
+        )
+    )
+    pet.show()
+    app.processEvents()
+    pet._peek_timer.stop()
+    pet._enter_peek()
+    pet._popup.show()
+    pet.set_enabled(False)
+
+    assert not pet.isVisible()
+    assert not pet._popup.isVisible()
+    assert not pet._compact_mode
+    pet.close()
+
+
+def test_compact_edge_position_handles_negative_origin_display() -> None:
+    avail = QRect(-1600, -200, 1600, 900)
+    compact_size = QSize(40, 48)
+    for edge in ("left", "right", "top", "bottom"):
+        target, snapped_edge = compute_edge_snap_target(
+            QRect(-1000, 100, compact_size.width(), compact_size.height()),
+            avail,
+            forced_edge=edge,
+        )
+        result = QRect(target, compact_size)
+
+        assert snapped_edge == edge
+        assert avail.contains(result)
 
 
 def test_battery_rail_layout_orients_cells_for_all_edges() -> None:

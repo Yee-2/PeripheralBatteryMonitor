@@ -39,6 +39,11 @@ from src.config import AppConfig, clone_config
 from src.models import BatteryStatus, DeviceInfo
 from src.ui.brand_assets import get_device_visual_pixmap
 from src.ui.icons import battery_color, connection_color, render_ui_icon, render_ui_pixmap
+from src.ui.pet_battery_rail import (
+    BatteryRailLayout,
+    compute_battery_rail_layout,
+    draw_battery_rail,
+)
 from src.ui.pet_renderer import (
     PetMood,
     PetRenderState,
@@ -66,7 +71,6 @@ def compute_edge_snap_target(
     win_rect: QRect,
     avail_rect: QRect,
     *,
-    peek_hidden: bool = False,
     forced_edge: Optional[str] = None,
     margin: int = 8,
 ) -> tuple[QPoint, str]:
@@ -82,13 +86,12 @@ def compute_edge_snap_target(
     )[0]
 
     clamped = clamp_rect_to_screen(win_rect, avail_rect, margin=margin)
-    peek_offset = int(win_rect.width() * 0.52) if peek_hidden else 0
 
     if edge == "left":
-        x = avail_rect.left() + margin - peek_offset
+        x = avail_rect.left() + margin
         y = clamped.y()
     elif edge == "right":
-        x = avail_rect.right() - win_rect.width() - margin + 1 + peek_offset
+        x = avail_rect.right() - win_rect.width() - margin + 1
         y = clamped.y()
     elif edge == "top":
         x = clamped.x()
@@ -487,7 +490,14 @@ class FloatingPetWidget(QWidget):
         self._dragging = False
         self._drag_moved = False
         self._drag_offset = QPoint()
-        self._peek_hidden = False
+        self._compact_mode = False
+        self._full_size = QSize(self.BASE_WIDTH, self.BASE_HEIGHT)
+        self._rail_layout: BatteryRailLayout = compute_battery_rail_layout(
+            self._config.floating_pet_dock_edge,
+            0,
+            QSize(self.BASE_WIDTH, self.BASE_HEIGHT),
+            self._config.floating_pet_scale,
+        )
         self._bounce_ticks = 0
 
         self.setWindowFlags(
@@ -549,22 +559,35 @@ class FloatingPetWidget(QWidget):
 
     def _apply_geometry_settings(self) -> None:
         scale = max(0.8, min(1.4, float(self._config.floating_pet_scale)))
-        self.setFixedSize(
+        self._full_size = QSize(
             int(round(self.BASE_WIDTH * scale)),
             int(round(self.BASE_HEIGHT * scale)),
         )
+        if self._compact_mode:
+            self._update_compact_geometry(animate=False)
+        else:
+            self.setFixedSize(self._full_size)
         self.setWindowOpacity(max(0.4, min(1.0, float(self._config.floating_pet_opacity))))
 
     def _restore_position(self) -> None:
         avail = self._current_avail_rect()
-        if self._config.floating_pet_x < 0 or self._config.floating_pet_y < 0:
-            # First-run default: right-bottom edge of primary screen
+        if self._config.floating_pet_x == -1 and self._config.floating_pet_y == -1:
+            # First-run default: bottom-right, while preserving the selected dock edge.
             x = avail.right() - self.width() - 8
             y = avail.bottom() - self.height() - 56
-            self.move(x, y)
-            self._config.floating_pet_x = x
-            self._config.floating_pet_y = y
-            self._config.floating_pet_dock_edge = "right"
+            initial_rect = QRect(x, y, self.width(), self.height())
+            if self._config.floating_pet_mode == "edge_dock":
+                target, edge = compute_edge_snap_target(
+                    initial_rect,
+                    avail,
+                    forced_edge=self._config.floating_pet_dock_edge,
+                )
+                self._config.floating_pet_dock_edge = edge
+            else:
+                target = clamp_rect_to_screen(initial_rect, avail)
+            self.move(target)
+            self._config.floating_pet_x = target.x()
+            self._config.floating_pet_y = target.y()
             return
 
         rect = QRect(self._config.floating_pet_x, self._config.floating_pet_y, self.width(), self.height())
@@ -572,7 +595,6 @@ class FloatingPetWidget(QWidget):
             target, edge = compute_edge_snap_target(
                 rect,
                 avail,
-                peek_hidden=False,
                 forced_edge=self._config.floating_pet_dock_edge,
             )
             self._config.floating_pet_dock_edge = edge
@@ -583,12 +605,15 @@ class FloatingPetWidget(QWidget):
     def _on_screen_changed(self, _rect: QRect) -> None:
         if not self._config.floating_pet_enabled:
             return
+        if self._compact_mode:
+            self._update_compact_geometry(animate=False)
+            self._reposition_popup_if_visible()
+            return
         avail = self._current_avail_rect()
         if self._config.floating_pet_mode == "edge_dock":
             target, edge = compute_edge_snap_target(
                 self.frameGeometry(),
                 avail,
-                peek_hidden=self._peek_hidden,
                 forced_edge=self._config.floating_pet_dock_edge,
             )
             self._config.floating_pet_dock_edge = edge
@@ -613,9 +638,9 @@ class FloatingPetWidget(QWidget):
         if old_mode != self._config.floating_pet_mode:
             if self._config.floating_pet_enabled and self._config.floating_pet_mode == "edge_dock":
                 self._snap_to_nearest_edge(animate=True)
-            elif self._peek_hidden:
+            elif self._compact_mode:
                 self._exit_peek()
-        elif not self._config.floating_pet_auto_peek and self._peek_hidden:
+        elif not self._config.floating_pet_auto_peek and self._compact_mode:
             self._exit_peek()
 
         peek_enabled = (
@@ -632,6 +657,7 @@ class FloatingPetWidget(QWidget):
 
         if old_keep != self._config.floating_pet_keep_expanded:
             if self._config.floating_pet_enabled and self._config.floating_pet_keep_expanded and self.isVisible():
+                self._exit_peek()
                 self._show_popup()
             elif not self._config.floating_pet_keep_expanded and not self._hovered:
                 self._popup.hide()
@@ -643,6 +669,8 @@ class FloatingPetWidget(QWidget):
 
     def set_enabled(self, enabled: bool) -> None:
         if enabled:
+            if self._compact_mode:
+                self._set_compact_mode(False, animate=False)
             self._apply_geometry_settings()
             self._restore_position()
             self._popup.update_devices(self._devices)
@@ -659,7 +687,8 @@ class FloatingPetWidget(QWidget):
             self._hover_open_timer.stop()
             self._hover_close_timer.stop()
             self._peek_timer.stop()
-            self._peek_hidden = False
+            if self._compact_mode:
+                self._set_compact_mode(False, animate=False)
             self._popup.hide()
             self._popup.clear_devices()
             self._hovered = False
@@ -673,6 +702,8 @@ class FloatingPetWidget(QWidget):
         self._devices = list(devices)
         if self._config.floating_pet_enabled:
             self._popup.update_devices(devices)
+            if self._compact_mode:
+                self._update_compact_geometry(animate=False)
             self._reposition_popup_if_visible()
             self.update()
 
@@ -791,7 +822,10 @@ class FloatingPetWidget(QWidget):
     def paintEvent(self, _event: QPaintEvent) -> None:
         p = QPainter(self)
         rect = QRectF(0, 0, float(self.width()), float(self.height()))
-        draw_cyber_pet(p, rect, self._build_render_state())
+        if self._compact_mode:
+            draw_battery_rail(p, rect, self._devices, self._rail_layout, self._config.theme)
+        else:
+            draw_cyber_pet(p, rect, self._build_render_state())
         p.end()
 
     def _on_hover_area_enter(self) -> None:
@@ -806,7 +840,7 @@ class FloatingPetWidget(QWidget):
         self._update_animation_interval()
         self._hover_close_timer.stop()
         self._peek_timer.stop()
-        if self._peek_hidden:
+        if self._compact_mode:
             self._exit_peek()
         if not self._dragging:
             self._hover_open_timer.start()
@@ -858,33 +892,82 @@ class FloatingPetWidget(QWidget):
         if (
             not self._config.floating_pet_auto_peek
             or self._config.floating_pet_mode != "edge_dock"
+            or self._config.floating_pet_keep_expanded
             or self._hovered
             or self._dragging
             or self._popup.isVisible()
         ):
             return
-        if self._config.floating_pet_dock_edge not in ("left", "right"):
-            return
-        self._peek_hidden = True
-        target, _ = compute_edge_snap_target(
-            self.frameGeometry(),
-            self._current_avail_rect(),
-            peek_hidden=True,
-            forced_edge=self._config.floating_pet_dock_edge,
-        )
-        self._animate_move(target)
+        self._set_compact_mode(True)
 
     def _exit_peek(self) -> None:
-        if not self._peek_hidden:
+        self._set_compact_mode(False)
+
+    def _update_compact_geometry(self, *, animate: bool = True) -> None:
+        if not self._compact_mode:
             return
-        self._peek_hidden = False
-        target, _ = compute_edge_snap_target(
-            self.frameGeometry(),
-            self._current_avail_rect(),
-            peek_hidden=False,
-            forced_edge=self._config.floating_pet_dock_edge,
+        avail = self._current_avail_rect()
+        layout_bounds = QSize(max(1, avail.width() - 16), max(1, avail.height() - 16))
+        self._rail_layout = compute_battery_rail_layout(
+            self._config.floating_pet_dock_edge,
+            len(self._devices),
+            layout_bounds,
+            self._config.floating_pet_scale,
         )
-        self._animate_move(target)
+        self.setFixedSize(self._rail_layout.size)
+        rect = QRect(self.pos(), self.size())
+        if self._config.floating_pet_mode == "edge_dock":
+            target, edge = compute_edge_snap_target(
+                rect,
+                avail,
+                forced_edge=self._config.floating_pet_dock_edge,
+            )
+            self._config.floating_pet_dock_edge = edge
+        else:
+            target = clamp_rect_to_screen(rect, avail)
+        if animate and self.isVisible():
+            self._animate_move(target)
+        else:
+            self.move(target)
+        self.update()
+
+    def _set_compact_mode(self, enabled: bool, *, animate: bool = True) -> None:
+        enabled = bool(enabled)
+        if enabled and (
+            not self._config.floating_pet_enabled
+            or not self._config.floating_pet_auto_peek
+            or self._config.floating_pet_mode != "edge_dock"
+            or self._config.floating_pet_keep_expanded
+        ):
+            return
+        if enabled == self._compact_mode:
+            if enabled:
+                self._update_compact_geometry(animate=animate)
+            return
+
+        self._pos_anim.stop()
+        self._compact_mode = enabled
+        if enabled:
+            self._update_compact_geometry(animate=animate)
+            return
+
+        self.setFixedSize(self._full_size)
+        avail = self._current_avail_rect()
+        rect = QRect(self.pos(), self.size())
+        if self._config.floating_pet_mode == "edge_dock":
+            target, edge = compute_edge_snap_target(
+                rect,
+                avail,
+                forced_edge=self._config.floating_pet_dock_edge,
+            )
+            self._config.floating_pet_dock_edge = edge
+        else:
+            target = clamp_rect_to_screen(rect, avail)
+        if animate and self.isVisible():
+            self._animate_move(target)
+        else:
+            self.move(target)
+        self.update()
 
     def _animate_move(self, target: QPoint) -> None:
         self._pos_anim.stop()
@@ -894,7 +977,7 @@ class FloatingPetWidget(QWidget):
 
     def _snap_to_nearest_edge(self, animate: bool = True) -> None:
         avail = self._current_avail_rect()
-        target, edge = compute_edge_snap_target(self.frameGeometry(), avail, peek_hidden=False)
+        target, edge = compute_edge_snap_target(self.frameGeometry(), avail)
         self._config.floating_pet_dock_edge = edge
         self._config.floating_pet_x = target.x()
         self._config.floating_pet_y = target.y()
@@ -961,7 +1044,7 @@ class FloatingPetWidget(QWidget):
         if self._config.floating_pet_mode == "edge_dock":
             self._config.floating_pet_mode = "fixed"
             self._peek_timer.stop()
-            self._peek_hidden = False
+            self._exit_peek()
             clamped = clamp_rect_to_screen(self.frameGeometry(), self._current_avail_rect())
             self._config.floating_pet_x = clamped.x()
             self._config.floating_pet_y = clamped.y()
@@ -994,7 +1077,7 @@ class FloatingPetWidget(QWidget):
             self._peek_timer.start()
         else:
             self._peek_timer.stop()
-            if not enabled and self._peek_hidden:
+            if not enabled and self._compact_mode:
                 self._exit_peek()
         self.config_changed.emit(self._config)
 
