@@ -88,6 +88,14 @@ _BRAND_KEYWORDS_TO_SLUG: list[tuple[str, str]] = [
 ]
 
 _PIXMAP_CACHE: dict[tuple[str, int], QPixmap] = {}
+_PIXMAP_CACHE_LIMIT = 32
+
+
+def _cache_brand_pixmap(key: tuple[str, int], pixmap: QPixmap) -> QPixmap:
+    if key not in _PIXMAP_CACHE and len(_PIXMAP_CACHE) >= _PIXMAP_CACHE_LIMIT:
+        _PIXMAP_CACHE.pop(next(iter(_PIXMAP_CACHE)))
+    _PIXMAP_CACHE[key] = pixmap
+    return pixmap
 
 
 def brand_to_slug(brand: str) -> str:
@@ -317,12 +325,10 @@ def get_brand_logo_pixmap(brand: str, size: int = 32) -> QPixmap:
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            _PIXMAP_CACHE[key] = scaled
-            return scaled
+            return _cache_brand_pixmap(key, scaled)
 
     pm = render_brand_logo_pixmap(slug, size=size)
-    _PIXMAP_CACHE[key] = pm
-    return pm
+    return _cache_brand_pixmap(key, pm)
 
 
 def render_product_illustration(

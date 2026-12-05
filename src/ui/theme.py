@@ -471,13 +471,19 @@ QComboBox QAbstractItemView {
     border-radius: 9px;
     padding: 4px;
     outline: 0;
-    selection-background-color: #0284C7;
-    selection-color: #FFFFFF;
+    selection-background-color: rgba(56, 189, 248, 0.18);
+    selection-color: #F8FAFC;
 }
 QComboBox QAbstractItemView::item {
-    min-height: 28px;
+    min-height: 30px;
     padding: 4px 10px;
-    border-radius: 6px;
+    border-radius: 7px;
+    color: #E2E8F0;
+    background-color: transparent;
+}
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {
+    background-color: rgba(56, 189, 248, 0.18);
+    color: #F8FAFC;
 }
 QTextEdit, QPlainTextEdit, QLineEdit {
     background-color: #0F172A;
@@ -944,13 +950,19 @@ QComboBox QAbstractItemView {
     border-radius: 9px;
     padding: 4px;
     outline: 0;
-    selection-background-color: #0284C7;
-    selection-color: #FFFFFF;
+    selection-background-color: #E0F2FE;
+    selection-color: #0369A1;
 }
 QComboBox QAbstractItemView::item {
-    min-height: 28px;
+    min-height: 30px;
     padding: 4px 10px;
-    border-radius: 6px;
+    border-radius: 7px;
+    color: #0F172A;
+    background-color: transparent;
+}
+QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected {
+    background-color: #E0F2FE;
+    color: #0369A1;
 }
 QTextEdit, QPlainTextEdit, QLineEdit {
     background-color: #FFFFFF;

@@ -49,6 +49,7 @@ class MainWindow(QMainWindow):
     params_save_requested = pyqtSignal(object, dict)  # (DeviceInfo, dict[key, val])
     reload_params_requested = pyqtSignal(object)  # DeviceInfo
     minimized_to_tray = pyqtSignal()
+    window_shown = pyqtSignal()
 
     def __init__(self, config: AppConfig, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -570,6 +571,10 @@ class MainWindow(QMainWindow):
         super().resizeEvent(event)
         if hasattr(self, "_toast") and self._toast.isVisible():
             self._toast._reposition()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.window_shown.emit()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self._force_quit and self._config.close_to_tray:

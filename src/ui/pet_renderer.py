@@ -19,7 +19,8 @@ from PyQt6.QtGui import (
     QRadialGradient,
 )
 
-from src.models import BatteryStatus
+from src.models import BatteryStatus, DeviceCategory
+from src.ui.icons import battery_color, draw_category_pixmap, render_ui_pixmap
 
 
 class PetMood(str, Enum):
@@ -30,6 +31,16 @@ class PetMood(str, Enum):
     SLEEPING = "sleeping"
     DRAGGING = "dragging"
     BOUNCING = "bouncing"
+
+
+@dataclass(slots=True)
+class PetDeviceBadge:
+    device_id: str
+    name: str
+    category: DeviceCategory
+    percent: Optional[int]
+    status: BatteryStatus
+    is_online: bool = True
 
 
 @dataclass(slots=True)
@@ -44,6 +55,8 @@ class PetRenderState:
     is_dark_theme: bool = True
     accent_color: QColor = field(default_factory=lambda: QColor("#10B981"))
     summary_text: str = "--"
+    devices: list = field(default_factory=list)  # list[PetDeviceBadge]
+    opacity: float = 0.95
 
 
 def _draw_lightning(p: QPainter, cx: float, cy: float, size: float, fill: QColor, stroke: QColor) -> None:
@@ -61,7 +74,228 @@ def _draw_lightning(p: QPainter, cx: float, cy: float, size: float, fill: QColor
     p.drawPath(path)
 
 
+PET_MAX_ROWS = 4
+
+
+def pet_panel_height(width: float, n_devices: int) -> float:
+    """Height of the multi-device battery panel below the cat for a given widget width."""
+    unit = width / 120.0
+    rows = max(1, min(PET_MAX_ROWS, n_devices))
+    return unit * 12.0 + rows * unit * 20.0
+
+
+def _badge_text(b: "PetDeviceBadge") -> str:
+    if b.percent is None:
+        return "休眠" if b.status == BatteryStatus.SLEEPING else "--"
+    if b.status == BatteryStatus.CHARGING:
+        return f"⚡{b.percent}%"
+    return f"{b.percent}%"
+
+
+def _badge_icon_color(b: "PetDeviceBadge", is_dark: bool) -> QColor:
+    if b.status == BatteryStatus.CHARGING:
+        return QColor("#FACC15")
+    if b.percent is not None and b.percent <= 15:
+        return QColor("#FB7185")
+    return QColor("#F8FAFC") if is_dark else QColor("#1E293B")
+
+
 def draw_cyber_pet(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
+    """Render the cyber-cat on top and a multi-device battery panel (one row per wireless device) below."""
+    p.save()
+    p.setOpacity(max(0.35, min(1.0, float(state.opacity))))
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+
+    w = rect.width()
+    devices = list(state.devices or [])[:PET_MAX_ROWS]
+    panel_h = pet_panel_height(w, len(devices))
+    cat_h = max(20.0, rect.height() - panel_h)
+
+    # Cat drawn in a virtual rect so its proportions never stretch when rows are added
+    virt_h = cat_h / 0.80
+    virt_w = min(w, virt_h * 0.84)
+    virt = QRectF(rect.center().x() - virt_w / 2.0, rect.top(), virt_w, virt_h)
+    _draw_cat_body(p, virt, state)
+
+    unit = w / 120.0
+    panel = QRectF(rect.left() + unit * 4, rect.top() + cat_h, w - unit * 8, panel_h - unit * 3)
+    is_dark = state.is_dark_theme
+    bg = QColor(15, 23, 42, 232) if is_dark else QColor(255, 255, 255, 242)
+    bd = QColor(state.accent_color.red(), state.accent_color.green(), state.accent_color.blue(), 170)
+    p.setBrush(QBrush(bg))
+    p.setPen(QPen(bd, max(1.0, unit * 1.2)))
+    p.drawRoundedRect(panel, unit * 9, unit * 9)
+
+    text_col = QColor("#F8FAFC") if is_dark else QColor("#0F172A")
+    track_col = QColor("#1E293B") if is_dark else QColor("#E2E8F0")
+
+    if not devices:
+        p.setPen(text_col)
+        p.setFont(QFont("Microsoft YaHei UI", max(7, int(unit * 8.5)), QFont.Weight.Bold))
+        p.drawText(panel, Qt.AlignmentFlag.AlignCenter, state.summary_text)
+        p.restore()
+        return
+
+    inner = panel.adjusted(unit * 6, unit * 5, -unit * 6, -unit * 5)
+    row_h = inner.height() / len(devices)
+    icon_sz = max(10, int(round(unit * 13)))
+    font = QFont("Microsoft YaHei UI", max(6, int(round(unit * 7.2))), QFont.Weight.Bold)
+    p.setFont(font)
+    pct_w = unit * 34
+
+    for i, b in enumerate(devices):
+        ry = inner.top() + i * row_h
+        cy = ry + row_h / 2.0
+        icon = draw_category_pixmap(b.category, size=icon_sz, color=_badge_icon_color(b, is_dark))
+        p.drawPixmap(int(inner.left()), int(cy - icon_sz / 2.0), icon)
+
+        bar_l = inner.left() + icon_sz + unit * 5
+        bar_r = inner.right() - pct_w - unit * 3
+        bar_h = max(3.0, unit * 4.5)
+        track = QRectF(bar_l, cy - bar_h / 2.0, max(4.0, bar_r - bar_l), bar_h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(track_col))
+        p.drawRoundedRect(track, bar_h / 2.0, bar_h / 2.0)
+        ratio = 0.0 if b.percent is None else max(0.06, min(1.0, b.percent / 100.0))
+        if ratio > 0:
+            p.setBrush(QBrush(battery_color(b.percent, b.status)))
+            p.drawRoundedRect(QRectF(track.left(), track.top(), track.width() * ratio, bar_h), bar_h / 2.0, bar_h / 2.0)
+
+        col = battery_color(b.percent, b.status) if (b.percent is not None and b.percent <= 35) else text_col
+        p.setPen(col)
+        p.drawText(
+            QRectF(inner.right() - pct_w, ry, pct_w, row_h),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight),
+            _badge_text(b),
+        )
+
+    p.restore()
+
+
+def draw_vertical_sidebar_strip(
+    p: QPainter,
+    rect: QRectF,
+    devices: list,
+    *,
+    dock_edge: str = "right",
+    is_dark_theme: bool = True,
+    opacity: float = 0.95,
+    hovered_index: int = -1,
+) -> list[QRectF]:
+    """Render an edge-docked vertical battery strip: one slot per wireless device (icon + vertical bar + %)."""
+    p.save()
+    p.setOpacity(max(0.35, min(1.0, float(opacity))))
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+
+    w = rect.width()
+    unit = w / 38.0
+    radius = unit * 12.0
+    body = rect.adjusted(0.7, 0.7, -0.7, -0.7)
+
+    # Capsule flat against the docked edge
+    path = QPainterPath()
+    if dock_edge == "left":
+        path.moveTo(body.left(), body.top())
+        path.lineTo(body.right() - radius, body.top())
+        path.quadTo(body.right(), body.top(), body.right(), body.top() + radius)
+        path.lineTo(body.right(), body.bottom() - radius)
+        path.quadTo(body.right(), body.bottom(), body.right() - radius, body.bottom())
+        path.lineTo(body.left(), body.bottom())
+        path.closeSubpath()
+    else:
+        path.moveTo(body.right(), body.top())
+        path.lineTo(body.left() + radius, body.top())
+        path.quadTo(body.left(), body.top(), body.left(), body.top() + radius)
+        path.lineTo(body.left(), body.bottom() - radius)
+        path.quadTo(body.left(), body.bottom(), body.left() + radius, body.bottom())
+        path.lineTo(body.right(), body.bottom())
+        path.closeSubpath()
+
+    bg = QColor(15, 23, 42, 236) if is_dark_theme else QColor(255, 255, 255, 244)
+    border = QColor(56, 189, 248, 120) if is_dark_theme else QColor(2, 132, 199, 110)
+    p.setBrush(QBrush(bg))
+    p.setPen(QPen(border, 1.4))
+    p.drawPath(path)
+
+    # Glowing accent line on the edge side
+    glow_x = body.left() + 1.5 if dock_edge == "left" else body.right() - 1.5
+    p.setPen(QPen(QColor(56, 189, 248, 170), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawLine(QPointF(glow_x, body.top() + radius), QPointF(glow_x, body.bottom() - radius))
+
+    text_col = QColor("#F8FAFC") if is_dark_theme else QColor("#0F172A")
+    track_col = QColor("#1E293B") if is_dark_theme else QColor("#E2E8F0")
+    divider = QColor(148, 163, 184, 51)
+
+    slots = list(devices or [])
+    pad = unit * 7.0
+    inner = rect.adjusted(0, pad, 0, -pad)
+    n = max(1, len(slots))
+    slot_h = inner.height() / n
+    icon_sz = max(10, int(round(unit * 14)))
+    bar_w = max(7.0, w * 0.24)
+    font = QFont("Microsoft YaHei UI", max(6, int(round(unit * 7.0))), QFont.Weight.Bold)
+    cx = rect.center().x()
+    hit_rects: list[QRectF] = []
+
+    for i in range(n):
+        sy = inner.top() + i * slot_h
+        slot = QRectF(rect.left(), sy, w, slot_h)
+        hit_rects.append(slot)
+        if i == hovered_index and slots:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(QColor(56, 189, 248, 38)))
+            p.drawRoundedRect(slot.adjusted(unit * 3, 1, -unit * 3, -1), unit * 7, unit * 7)
+        if i > 0:
+            p.setPen(QPen(divider, 1.0))
+            p.drawLine(QPointF(rect.left() + unit * 7, sy), QPointF(rect.right() - unit * 7, sy))
+
+        b = slots[i] if slots else None
+        top = sy + unit * 5
+        if b is not None:
+            icon = draw_category_pixmap(b.category, size=icon_sz, color=_badge_icon_color(b, is_dark_theme))
+        else:
+            icon = render_ui_pixmap("all_devices", icon_sz, QColor("#94A3B8"))
+        p.drawPixmap(int(cx - icon_sz / 2.0), int(top), icon)
+
+        label_h = unit * 13
+        bar_top = top + icon_sz + unit * 5
+        bar_bottom = sy + slot_h - label_h - unit * 3
+        bar_h = max(10.0, bar_bottom - bar_top)
+        bar = QRectF(cx - bar_w / 2.0, bar_top, bar_w, bar_h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(track_col))
+        p.drawRoundedRect(bar, bar_w / 2.0, bar_w / 2.0)
+
+        pct = b.percent if b is not None else None
+        if pct is not None:
+            ratio = max(0.06, min(1.0, pct / 100.0))
+            fill_h = max(bar_w, bar_h * ratio)
+            p.setBrush(QBrush(battery_color(pct, b.status)))
+            p.drawRoundedRect(QRectF(bar.left(), bar.bottom() - fill_h, bar_w, fill_h), bar_w / 2.0, bar_w / 2.0)
+            if b.status == BatteryStatus.CHARGING:
+                _draw_lightning(p, cx, bar.top() + bar_w * 1.1, bar_w * 1.5, QColor("#FACC15"), QColor("#0F172A"))
+
+        p.setFont(font)
+        if b is not None and pct is not None and pct <= 35:
+            p.setPen(battery_color(pct, b.status))
+        else:
+            p.setPen(text_col)
+        txt = "--" if pct is None else f"{pct}%"
+        if b is not None and pct is None and b.status == BatteryStatus.SLEEPING:
+            txt = "休眠"
+        p.drawText(
+            QRectF(rect.left(), bar.bottom() + unit * 2, w, label_h),
+            Qt.AlignmentFlag.AlignCenter,
+            txt,
+        )
+
+    p.restore()
+    return hit_rects if slots else []
+
+
+def _draw_cat_body(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
     """Render an expressive, crisp vector cyber-cat battery companion inside `rect`."""
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)

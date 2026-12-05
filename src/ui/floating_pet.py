@@ -35,11 +35,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.config import AppConfig
-from src.models import BatteryStatus, DeviceInfo
+from src.config import AppConfig, clone_config
+from src.models import BatteryStatus, ConnectionType, DeviceInfo
 from src.ui.brand_assets import get_device_visual_pixmap
 from src.ui.icons import battery_color, connection_color, render_ui_icon, render_ui_pixmap
-from src.ui.pet_renderer import PetMood, PetRenderState, draw_cyber_pet
+from src.ui.pet_renderer import (
+    PetDeviceBadge,
+    PetMood,
+    PetRenderState,
+    draw_cyber_pet,
+    draw_vertical_sidebar_strip,
+)
 from src.ui.theme import get_palette
 from src.ui.widgets_animated import AnimatedProgressBar
 
@@ -423,6 +429,20 @@ class PetDevicePopup(QWidget):
 
         self._adjust_popup_height(len(devices))
 
+    def clear_devices(self) -> None:
+        """Release hidden popup rows while the compact sidebar is active."""
+        self._devices.clear()
+        self._title_lbl.setText("外设电量")
+        for row in self._rows.values():
+            self._list_layout.removeWidget(row)
+            row.deleteLater()
+        self._rows.clear()
+        if self._empty_lbl is not None:
+            self._list_layout.removeWidget(self._empty_lbl)
+            self._empty_lbl.deleteLater()
+            self._empty_lbl = None
+        self._adjust_popup_height(0)
+
     def _adjust_popup_height(self, count: int) -> None:
         visible_rows = max(1, min(5, count))
         row_h = 64 if count > 0 else 72
@@ -452,11 +472,15 @@ class FloatingPetWidget(QWidget):
 
     BASE_WIDTH = 96
     BASE_HEIGHT = 114
+    SIDEBAR_WIDTH = 42
+    SIDEBAR_SLOT_HEIGHT = 96
 
     def __init__(self, config: AppConfig, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self._config = config
+        self._config = clone_config(config)
         self._devices: list[DeviceInfo] = []
+        self._sidebar_hit_rects: list[QRectF] = []
+        self._sidebar_hovered_index = -1
         self._phase = 0.0
         self._blink_countdown = 120
         self._blink_factor = 0.0
@@ -477,7 +501,7 @@ class FloatingPetWidget(QWidget):
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
 
-        self._popup = PetDevicePopup(config)
+        self._popup = PetDevicePopup(self._config)
         self._popup.device_selected.connect(self.device_selected.emit)
         self._popup.toggle_mode_requested.connect(self._toggle_dock_mode)
         self._popup.toggle_keep_expanded_requested.connect(self._set_keep_expanded)
@@ -526,10 +550,62 @@ class FloatingPetWidget(QWidget):
 
     def _apply_geometry_settings(self) -> None:
         scale = max(0.8, min(1.4, float(self._config.floating_pet_scale)))
-        w = int(round(self.BASE_WIDTH * scale))
-        h = int(round(self.BASE_HEIGHT * scale))
+        if self._config.floating_pet_enabled:
+            w = int(round(self.BASE_WIDTH * scale))
+            h = int(round(self.BASE_HEIGHT * scale))
+        else:
+            avail = self._current_avail_rect()
+            device_count = max(1, len(self._sidebar_devices()))
+            desired_h = 16 + device_count * int(round(self.SIDEBAR_SLOT_HEIGHT * scale))
+            h = min(desired_h, max(72, avail.height() - 16))
+            w = self.SIDEBAR_WIDTH
         self.setFixedSize(w, h)
         self.setWindowOpacity(max(0.4, min(1.0, float(self._config.floating_pet_opacity))))
+
+    def _sidebar_devices(self) -> list[DeviceInfo]:
+        return [
+            device
+            for device in self._devices
+            if device.connection in (ConnectionType.BLUETOOTH, ConnectionType.WIRELESS_24G)
+        ]
+
+    def _sidebar_badges(self) -> list[PetDeviceBadge]:
+        return [
+            PetDeviceBadge(
+                device_id=device.device_id,
+                name=device.name,
+                category=device.category,
+                percent=device.battery_percent,
+                status=device.status,
+                is_online=device.is_online,
+            )
+            for device in self._sidebar_devices()
+        ]
+
+    def _restore_sidebar_position(self) -> None:
+        avail = self._current_avail_rect()
+        edge = self._config.floating_pet_dock_edge
+        if edge not in ("left", "right"):
+            edge = "right"
+        x = avail.left() if edge == "left" else avail.right() - self.width() + 1
+        if self._config.floating_pet_y < 0:
+            y = avail.bottom() - self.height() - 56
+        else:
+            y = self._config.floating_pet_y
+        max_y = max(avail.top() + 8, avail.bottom() - self.height() - 7)
+        y = max(avail.top() + 8, min(y, max_y))
+        self.move(x, y)
+
+    def _sync_sidebar_visibility(self) -> None:
+        self._apply_geometry_settings()
+        if self._config.floating_sidebar_enabled and self._sidebar_devices():
+            self._restore_sidebar_position()
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+            if not self.isVisible():
+                self.show()
+            self.raise_()
+        else:
+            self.hide()
 
     def _restore_position(self) -> None:
         avail = self._current_avail_rect()
@@ -557,6 +633,9 @@ class FloatingPetWidget(QWidget):
             self.move(clamp_rect_to_screen(rect, avail))
 
     def _on_screen_changed(self, _rect: QRect) -> None:
+        if not self._config.floating_pet_enabled:
+            self._sync_sidebar_visibility()
+            return
         avail = self._current_avail_rect()
         if self._config.floating_pet_mode == "edge_dock":
             target, edge = compute_edge_snap_target(
@@ -573,42 +652,71 @@ class FloatingPetWidget(QWidget):
 
     def update_config(self, config: AppConfig) -> None:
         old_enabled = self._config.floating_pet_enabled
+        old_sidebar_enabled = self._config.floating_sidebar_enabled
         old_mode = self._config.floating_pet_mode
         old_keep = self._config.floating_pet_keep_expanded
-        self._config = config
+        old_scale = self._config.floating_pet_scale
+        self._config = clone_config(config)
         self._apply_geometry_settings()
-        self._popup.update_config(config)
+        self._popup.update_config(self._config)
 
-        if config.floating_pet_enabled != old_enabled:
-            self.set_enabled(config.floating_pet_enabled)
+        if (
+            self._config.floating_pet_enabled != old_enabled
+            or self._config.floating_sidebar_enabled != old_sidebar_enabled
+        ):
+            self.set_enabled(self._config.floating_pet_enabled)
 
-        if old_mode != config.floating_pet_mode and config.floating_pet_mode == "edge_dock":
-            self._snap_to_nearest_edge(animate=True)
-        elif not config.floating_pet_auto_peek and self._peek_hidden:
+        if old_mode != self._config.floating_pet_mode:
+            if self._config.floating_pet_enabled and self._config.floating_pet_mode == "edge_dock":
+                self._snap_to_nearest_edge(animate=True)
+            elif not self._config.floating_pet_enabled:
+                self._restore_sidebar_position()
+        elif not self._config.floating_pet_auto_peek and self._peek_hidden:
             self._exit_peek()
 
-        if old_keep != config.floating_pet_keep_expanded:
-            if config.floating_pet_keep_expanded and self.isVisible():
+        if old_keep != self._config.floating_pet_keep_expanded:
+            if self._config.floating_pet_enabled and self._config.floating_pet_keep_expanded and self.isVisible():
                 self._show_popup()
-            elif not config.floating_pet_keep_expanded and not self._hovered:
+            elif not self._config.floating_pet_keep_expanded and not self._hovered:
                 self._popup.hide()
+
+        if old_scale != self._config.floating_pet_scale:
+            if self._config.floating_pet_enabled:
+                self._restore_position()
+            else:
+                self._restore_sidebar_position()
 
         self.update()
 
     def set_enabled(self, enabled: bool) -> None:
         if enabled:
+            self._apply_geometry_settings()
             self._restore_position()
+            self._popup.update_devices(self._devices)
+            self.setCursor(Qt.CursorShape.ArrowCursor)
             self.show()
             self.raise_()
+            if not self._anim_timer.isActive():
+                self._anim_timer.start()
             if self._config.floating_pet_keep_expanded:
                 self._show_popup()
         else:
+            self._anim_timer.stop()
+            self._hover_open_timer.stop()
+            self._hover_close_timer.stop()
+            self._peek_timer.stop()
+            self._peek_hidden = False
             self._popup.hide()
-            self.hide()
+            self._popup.clear_devices()
+            self._sidebar_hovered_index = -1
+            self._sync_sidebar_visibility()
 
     def update_devices(self, devices: list[DeviceInfo]) -> None:
         self._devices = list(devices)
-        self._popup.update_devices(devices)
+        if self._config.floating_pet_enabled:
+            self._popup.update_devices(devices)
+        else:
+            self._sync_sidebar_visibility()
         self._reposition_popup_if_visible()
         self.update()
 
@@ -674,6 +782,7 @@ class FloatingPetWidget(QWidget):
             is_dark_theme=self._config.theme != "light",
             accent_color=accent,
             summary_text=summary,
+            opacity=1.0,
         )
 
     def _tick_animation(self) -> None:
@@ -689,10 +798,17 @@ class FloatingPetWidget(QWidget):
         self.update()
 
     def showEvent(self, event) -> None:
-        if not self._anim_timer.isActive():
+        if self._config.floating_pet_enabled and not self._anim_timer.isActive():
             self._anim_timer.start()
-        if self._config.floating_pet_auto_peek and self._config.floating_pet_mode == "edge_dock" and not self._hovered:
+        if (
+            self._config.floating_pet_enabled
+            and self._config.floating_pet_auto_peek
+            and self._config.floating_pet_mode == "edge_dock"
+            and not self._hovered
+        ):
             self._peek_timer.start()
+        else:
+            self._anim_timer.stop()
         super().showEvent(event)
 
     def hideEvent(self, event) -> None:
@@ -705,7 +821,19 @@ class FloatingPetWidget(QWidget):
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         p = QPainter(self)
-        draw_cyber_pet(p, QRectF(0, 0, float(self.width()), float(self.height())), self._build_render_state())
+        rect = QRectF(0, 0, float(self.width()), float(self.height()))
+        if self._config.floating_pet_enabled:
+            draw_cyber_pet(p, rect, self._build_render_state())
+        else:
+            self._sidebar_hit_rects = draw_vertical_sidebar_strip(
+                p,
+                rect,
+                self._sidebar_badges(),
+                dock_edge=self._config.floating_pet_dock_edge,
+                is_dark_theme=self._config.theme != "light",
+                opacity=1.0,
+                hovered_index=self._sidebar_hovered_index,
+            )
         p.end()
 
     def _on_hover_area_enter(self) -> None:
@@ -808,6 +936,18 @@ class FloatingPetWidget(QWidget):
         self.config_changed.emit(self._config)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if not self._config.floating_pet_enabled and event.button() == Qt.MouseButton.LeftButton:
+            index = next(
+                (i for i, slot in enumerate(self._sidebar_hit_rects) if slot.contains(event.position())),
+                -1,
+            )
+            devices = self._sidebar_devices()
+            if 0 <= index < len(devices):
+                self.device_selected.emit(devices[index].device_id)
+            else:
+                self.open_main_requested.emit()
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             self._drag_moved = False
             if not self._config.floating_pet_lock_pos:
@@ -818,6 +958,21 @@ class FloatingPetWidget(QWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if not self._config.floating_pet_enabled:
+            index = next(
+                (i for i, slot in enumerate(self._sidebar_hit_rects) if slot.contains(event.position())),
+                -1,
+            )
+            if index != self._sidebar_hovered_index:
+                self._sidebar_hovered_index = index
+                self.update()
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor
+                if index >= 0
+                else Qt.CursorShape.ArrowCursor
+            )
+            super().mouseMoveEvent(event)
+            return
         if self._dragging and (event.buttons() & Qt.MouseButton.LeftButton):
             target = event.globalPosition().toPoint() - self._drag_offset
             if (target - self.pos()).manhattanLength() > 3:
@@ -827,6 +982,9 @@ class FloatingPetWidget(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if not self._config.floating_pet_enabled and event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton:
             was_dragging = self._dragging
             self._dragging = False
@@ -870,6 +1028,8 @@ class FloatingPetWidget(QWidget):
         self.config_changed.emit(self._config)
         if keep:
             self._show_popup()
+        else:
+            self._popup.hide()
 
     def _set_lock_pos(self, locked: bool) -> None:
         self._config.floating_pet_lock_pos = bool(locked)
@@ -904,6 +1064,18 @@ class FloatingPetWidget(QWidget):
         refresh_act = QAction(render_ui_icon("refresh", 14, ic), "立即刷新电量", menu)
         refresh_act.triggered.connect(self.refresh_requested.emit)
         menu.addAction(refresh_act)
+
+        if not self._config.floating_pet_enabled:
+            menu.addSeparator()
+            show_pet_act = QAction(
+                render_ui_icon("pet", 14, ic),
+                "重新显示桌面宠物悬浮窗",
+                menu,
+            )
+            show_pet_act.triggered.connect(self._request_pet_enabled)
+            menu.addAction(show_pet_act)
+            menu.exec(self.mapToGlobal(pos))
+            return
 
         menu.addSeparator()
 
@@ -957,8 +1129,13 @@ class FloatingPetWidget(QWidget):
 
         menu.addSeparator()
 
-        close_act = QAction(render_ui_icon("close", 14, ic), "关闭桌面宠物悬浮窗", menu)
+        close_act = QAction(render_ui_icon("close", 14, ic), "隐藏桌面宠物悬浮窗", menu)
         close_act.triggered.connect(self.close_requested.emit)
         menu.addAction(close_act)
 
         menu.exec(self.mapToGlobal(pos))
+
+    def _request_pet_enabled(self, _checked: bool = False) -> None:
+        config = clone_config(self._config)
+        config.floating_pet_enabled = True
+        self.config_changed.emit(config)

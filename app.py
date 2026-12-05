@@ -15,15 +15,14 @@ from PyQt6.QtCore import QObject, QThread, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from src.config import AppConfig, get_log_path, load_config, save_config, set_auto_start
-from src.controls.controller import ControlWorker
 from src.controls.models import ControlResult
 from src.core.hotplug import WinDeviceChangeFilter
 from src.core.monitor import DeviceMonitorWorker
+from src.models import DeviceInfo
 from src.single_instance import SingleInstanceGuard
 from src.ui.floating_pet import FloatingPetWidget
 from src.ui.icons import create_app_icon
 from src.ui.main_window import MainWindow
-from src.ui.settings_dialog import SettingsDialog
 from src.ui.theme import get_stylesheet
 from src.ui.tray import TrayController
 
@@ -68,6 +67,10 @@ class AppController(QObject):
     request_load_params = pyqtSignal(object)
     request_apply_param = pyqtSignal(object, str, object)
     request_apply_params_batch = pyqtSignal(object, object)
+    _control_load_params = pyqtSignal(object)
+    _control_apply_param = pyqtSignal(object, str, object)
+    _control_apply_params_batch = pyqtSignal(object, object)
+    _control_config_update = pyqtSignal(object)
 
     def __init__(self, app: QApplication, start_minimized: bool, logger: logging.Logger) -> None:
         super().__init__()
@@ -80,16 +83,16 @@ class AppController(QObject):
         self.window = MainWindow(self.config)
         self.tray = TrayController(self.config)
         self.floating_pet = FloatingPetWidget(self.config)
-        self._active_settings_dialog: Optional[SettingsDialog] = None
+        self._active_settings_dialog: Optional[Any] = None
+        self._pending_device_params: Optional[DeviceInfo] = None
         self._pending_threshold_results: dict[str, ControlResult] = {}
 
         self.worker_thread = QThread()
         self.worker = DeviceMonitorWorker(self.config)
         self.worker.moveToThread(self.worker_thread)
 
-        self.control_thread = QThread()
-        self.control_worker = ControlWorker(self.config)
-        self.control_worker.moveToThread(self.control_thread)
+        self.control_thread: Optional[QThread] = None
+        self.control_worker: Optional[Any] = None
 
         self._hotplug_filter = WinDeviceChangeFilter(self.request_refresh.emit)
         self._connect_signals()
@@ -109,13 +112,10 @@ class AppController(QObject):
         self.worker.diagnostics_ready.connect(self._on_diagnostics_ready)
         self.worker.scan_error.connect(self._on_scan_error)
 
-        self.request_control_config_update.connect(self.control_worker.update_config)
-        self.request_load_params.connect(self.control_worker.load_params)
-        self.request_apply_param.connect(self.control_worker.apply_param)
-        self.request_apply_params_batch.connect(self.control_worker.apply_params_batch)
-        self.control_worker.params_loaded.connect(self.window.set_device_params)
-        self.control_worker.param_applied.connect(self._on_param_applied)
-        self.control_worker.params_batch_applied.connect(self._on_params_batch_applied)
+        self.request_control_config_update.connect(self._on_control_config_update)
+        self.request_load_params.connect(self._on_request_load_params)
+        self.request_apply_param.connect(self._on_request_apply_param)
+        self.request_apply_params_batch.connect(self._on_request_apply_params_batch)
 
         self.window.refresh_requested.connect(self.request_refresh.emit)
         self.window.settings_requested.connect(self.open_settings)
@@ -127,7 +127,8 @@ class AppController(QObject):
         self.window.change_icon_requested.connect(self._on_change_icon)
         self.window.reset_icon_requested.connect(self._on_reset_icon)
         self.window.device_threshold_changed.connect(self._on_device_threshold_changed)
-        self.window.reload_params_requested.connect(self.request_load_params.emit)
+        self.window.reload_params_requested.connect(self._on_panel_reload_requested)
+        self.window.window_shown.connect(self._load_deferred_device_params)
         self.window.param_apply_requested.connect(self.request_apply_param.emit)
         self.window.params_save_requested.connect(self._on_params_save_requested)
         self.window.minimized_to_tray.connect(self.tray.show_minimized_hint)
@@ -149,17 +150,66 @@ class AppController(QObject):
 
         self.guard.show_requested.connect(self.window.show_and_activate)
 
+    def _ensure_control_worker(self) -> None:
+        if self.control_worker is not None:
+            return
+
+        from src.controls.controller import ControlWorker
+
+        thread = QThread(self)
+        worker = ControlWorker(self.config)
+        worker.moveToThread(thread)
+        thread.finished.connect(worker.deleteLater)
+
+        self._control_load_params.connect(worker.load_params)
+        self._control_apply_param.connect(worker.apply_param)
+        self._control_apply_params_batch.connect(worker.apply_params_batch)
+        self._control_config_update.connect(worker.update_config)
+        worker.params_loaded.connect(self.window.set_device_params)
+        worker.param_applied.connect(self._on_param_applied)
+        worker.params_batch_applied.connect(self._on_params_batch_applied)
+
+        self.control_thread = thread
+        self.control_worker = worker
+        thread.start()
+
+    def _on_request_load_params(self, device: DeviceInfo) -> None:
+        self._ensure_control_worker()
+        self._control_load_params.emit(device)
+
+    def _on_request_apply_param(self, device: DeviceInfo, key: str, value: Any) -> None:
+        self._ensure_control_worker()
+        self._control_apply_param.emit(device, key, value)
+
+    def _on_request_apply_params_batch(self, device: DeviceInfo, changes: dict) -> None:
+        self._ensure_control_worker()
+        self._control_apply_params_batch.emit(device, changes)
+
+    def _on_control_config_update(self, config: AppConfig) -> None:
+        if self.control_worker is not None:
+            self._control_config_update.emit(config)
+
+    def _on_panel_reload_requested(self, device: DeviceInfo) -> None:
+        if not self.window.isVisible():
+            self._pending_device_params = device
+            return
+        self.request_load_params.emit(device)
+
+    def _load_deferred_device_params(self) -> None:
+        device = self._pending_device_params
+        self._pending_device_params = None
+        if device is not None:
+            self.request_load_params.emit(device)
+
     def start(self) -> bool:
         if not self.guard.acquire():
             return False
 
         self.app.installNativeEventFilter(self._hotplug_filter)
         self.tray.show()
-        self.control_thread.start()
         self.worker_thread.start()
 
-        if self.config.floating_pet_enabled:
-            self.floating_pet.set_enabled(True)
+        self.floating_pet.set_enabled(self.config.floating_pet_enabled)
 
         if self._start_minimized:
             self.window.hide()
@@ -316,12 +366,17 @@ class AppController(QObject):
         self._apply_config(self.config)
 
     def open_settings(self) -> None:
+        from src.ui.settings_dialog import SettingsDialog
+
         dlg = SettingsDialog(self.config, parent=self.window if self.window.isVisible() else None)
         self._active_settings_dialog = dlg
         dlg.config_saved.connect(self._on_settings_saved)
         dlg.diagnostics_requested.connect(self.request_diagnostics.emit)
-        dlg.exec()
-        self._active_settings_dialog = None
+        try:
+            dlg.exec()
+        finally:
+            self._active_settings_dialog = None
+            dlg.deleteLater()
 
     def _on_diagnostics_ready(self, payload: dict) -> None:
         if self._active_settings_dialog is not None:
@@ -359,14 +414,14 @@ class AppController(QObject):
 
     def shutdown(self) -> None:
         self.window.prepare_force_quit()
-        self.floating_pet.set_enabled(False)
         self.floating_pet.close()
         self.app.removeNativeEventFilter(self._hotplug_filter)
         self.request_stop.emit()
         self.worker_thread.quit()
         self.worker_thread.wait(3000)
-        self.control_thread.quit()
-        self.control_thread.wait(2000)
+        if self.control_thread is not None:
+            self.control_thread.quit()
+            self.control_thread.wait(2000)
         self.tray.hide()
         self.guard.release()
         self.app.quit()

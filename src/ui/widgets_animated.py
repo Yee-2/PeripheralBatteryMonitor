@@ -273,8 +273,17 @@ class NoWheelComboBox(QComboBox):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         view = QListView(self)
-        view.setSpacing(2)
+        view.setSpacing(0)
+        view.setUniformItemSizes(True)
+        view.setMouseTracking(True)
+        view.viewport().setMouseTracking(True)
+        view.setFrameShape(QFrame.Shape.NoFrame)
         self.setView(view)
+        self.setMaxVisibleItems(8)
+
+    def showPopup(self) -> None:
+        self.view().setMinimumWidth(self.width())
+        super().showPopup()
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if not self.hasFocus():
@@ -369,6 +378,15 @@ class CircularBatteryGauge(QWidget):
     def _tick_pulse(self) -> None:
         self._pulse_phase = (self._pulse_phase + 0.14) % math.tau
         self.update()
+
+    def hideEvent(self, event) -> None:
+        self._pulse_timer.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event) -> None:
+        if self._status == BatteryStatus.CHARGING and not self._pulse_timer.isActive():
+            self._pulse_timer.start()
+        super().showEvent(event)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -491,6 +509,15 @@ class AnimatedProgressBar(QWidget):
             self._shimmer_pos = -0.3
         self.update()
 
+    def hideEvent(self, event) -> None:
+        self._shimmer_timer.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event) -> None:
+        if self._status == BatteryStatus.CHARGING and not self._shimmer_timer.isActive():
+            self._shimmer_timer.start()
+        super().showEvent(event)
+
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -537,6 +564,15 @@ class LivePulseDot(QWidget):
     def _tick(self) -> None:
         self._phase = (self._phase + 0.15) % math.tau
         self.update()
+
+    def hideEvent(self, event) -> None:
+        self._timer.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event) -> None:
+        if not self._timer.isActive():
+            self._timer.start()
+        super().showEvent(event)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)

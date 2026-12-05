@@ -223,8 +223,19 @@ class SettingsDialog(QDialog):
         pl.addWidget(
             _make_setting_card(
                 "开启桌面宠物悬浮窗",
-                "在桌面常驻一只高 DPI 矢量赛博萌宠，实时反映所有外设电量状态",
+                "关闭后改为在屏幕边缘显示竖向电量条",
                 self._pet_enabled_chk,
+            )
+        )
+
+        self._pet_sidebar_chk = AnimatedToggleSwitch()
+        self._pet_sidebar_chk.set_theme(is_dark)
+        self._pet_sidebar_chk.setCheckedNoAnim(self._config.floating_sidebar_enabled)
+        pl.addWidget(
+            _make_setting_card(
+                "隐藏桌宠时显示侧边栏",
+                "桌宠关闭后，在屏幕边缘按设备显示竖向电量条；关闭此项则完全隐藏",
+                self._pet_sidebar_chk,
             )
         )
 
@@ -454,6 +465,7 @@ class SettingsDialog(QDialog):
         self._config.tray_mode = str(self._tray_mode_combo.currentData())
 
         self._config.floating_pet_enabled = bool(self._pet_enabled_chk.isChecked())
+        self._config.floating_sidebar_enabled = bool(self._pet_sidebar_chk.isChecked())
         self._config.floating_pet_mode = str(self._pet_mode_combo.currentData())
         self._config.floating_pet_auto_peek = bool(self._pet_auto_peek_chk.isChecked())
         self._config.floating_pet_lock_pos = bool(self._pet_lock_chk.isChecked())

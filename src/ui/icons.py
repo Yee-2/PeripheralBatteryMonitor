@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PIL import Image
 from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
 from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtSvg import QSvgRenderer
@@ -191,6 +190,14 @@ _LUCIDE_SVGS: dict[str, str] = {
     "chevron_down": (
         '<path d="m6 9 6 6 6-6"/>'
     ),
+    "check": (
+        '<path d="M20 6 9 17l-5-5"/>'
+    ),
+    "sidebar_strip": (
+        '<rect width="18" height="18" x="3" y="3" rx="2.5"/>'
+        '<path d="M15 3v18"/>'
+        '<path d="M18 7v10"/>'
+    ),
     "cpu": (
         '<rect width="16" height="16" x="4" y="4" rx="2"/>'
         '<rect width="6" height="6" x="9" y="9" rx="1"/>'
@@ -239,6 +246,8 @@ def render_ui_pixmap(
     renderer.render(p, QRectF(0, 0, float(size), float(size)))
     p.end()
 
+    if len(_UI_ICON_CACHE) >= 128:
+        _UI_ICON_CACHE.pop(next(iter(_UI_ICON_CACHE)))
     _UI_ICON_CACHE[cache_key] = pm
     return pm
 
@@ -283,7 +292,23 @@ def create_tray_icon(
     percent: Optional[int],
     status: BatteryStatus = BatteryStatus.UNKNOWN,
 ) -> QIcon:
-    """Create a crisp 64x64 dynamic system tray icon showing percentage & color bar."""
+    """Create a crisp 64x64 dynamic system tray icon showing percentage & color bar (cached)."""
+    key = (percent, status.value if hasattr(status, "value") else str(status))
+    cached = _TRAY_ICON_CACHE.get(key)
+    if cached is not None:
+        return cached
+    icon = _render_tray_icon(percent, status)
+    if len(_TRAY_ICON_CACHE) >= 32:
+        _TRAY_ICON_CACHE.pop(next(iter(_TRAY_ICON_CACHE)))
+    _TRAY_ICON_CACHE[key] = icon
+    return icon
+
+
+_TRAY_ICON_CACHE: dict[tuple, QIcon] = {}
+_APP_ICON_CACHE: Optional[QIcon] = None
+
+
+def _render_tray_icon(percent: Optional[int], status: BatteryStatus) -> QIcon:
     size = 64
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
@@ -377,15 +402,20 @@ def create_app_pixmap(size: int = 256) -> QPixmap:
 
 
 def create_app_icon() -> QIcon:
-    icon = QIcon()
-    for sz in (16, 24, 32, 48, 64, 128, 256):
-        icon.addPixmap(create_app_pixmap(sz))
-    return icon
+    global _APP_ICON_CACHE
+    if _APP_ICON_CACHE is None:
+        icon = QIcon()
+        for sz in (16, 24, 32, 48):
+            icon.addPixmap(create_app_pixmap(sz))
+        _APP_ICON_CACHE = icon
+    return _APP_ICON_CACHE
 
 
 def generate_app_ico(output_path: Path) -> Path:
     """Render a multi-resolution Windows .ico file using QPainter + Pillow."""
     from io import BytesIO
+
+    from PIL import Image
 
     pm = create_app_pixmap(256)
     qbuf = QBuffer()
