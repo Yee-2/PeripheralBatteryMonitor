@@ -787,3 +787,74 @@ def test_config_persistence_and_floating_pet_behavior(tmp_path: Path) -> None:
     assert dlg._tabs.count() == 4
     dlg.close()
     pet.close()
+
+
+def test_battery_rail_layout_orients_cells_for_all_edges() -> None:
+    from src.ui.pet_battery_rail import compute_battery_rail_layout
+
+    for edge in ("left", "right"):
+        layout = compute_battery_rail_layout(edge, 3, QSize(800, 600))
+        assert layout.orientation == "vertical"
+        assert len(layout.item_rects) == 3
+        assert layout.item_rects[0].center().y() < layout.item_rects[1].center().y()
+
+    for edge in ("top", "bottom"):
+        layout = compute_battery_rail_layout(edge, 3, QSize(800, 600))
+        assert layout.orientation == "horizontal"
+        assert len(layout.item_rects) == 3
+        assert layout.item_rects[0].center().x() < layout.item_rects[1].center().x()
+
+
+def test_battery_rail_layout_wraps_without_clipping_devices() -> None:
+    from PyQt6.QtCore import QRectF
+
+    from src.ui.pet_battery_rail import compute_battery_rail_layout
+
+    layout = compute_battery_rail_layout("right", 12, QSize(120, 160))
+    bounds = QRectF(0, 0, layout.size.width(), layout.size.height())
+
+    assert len(layout.item_rects) == 12
+    assert layout.size.width() <= 120
+    assert layout.size.height() <= 160
+    assert all(bounds.contains(item_rect) for item_rect in layout.item_rects)
+
+
+def test_battery_rail_draws_missing_battery_and_empty_state() -> None:
+    _ensure_qapp()
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QImage, QPainter
+
+    from src.ui.pet_battery_rail import compute_battery_rail_layout, draw_battery_rail
+
+    device = DeviceInfo(
+        device_id="bt:headset",
+        name="Wireless Headset",
+        brand="Generic",
+        category=DeviceCategory.HEADSET,
+        connection=ConnectionType.BLUETOOTH,
+        battery_percent=None,
+        status=BatteryStatus.UNKNOWN,
+    )
+
+    for devices in ([device], []):
+        layout = compute_battery_rail_layout("left", len(devices), QSize(600, 800))
+        image = QImage(
+            layout.size.width(),
+            layout.size.height(),
+            QImage.Format.Format_ARGB32_Premultiplied,
+        )
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        draw_battery_rail(
+            painter,
+            QRectF(0, 0, layout.size.width(), layout.size.height()),
+            devices,
+            layout,
+            "dark",
+        )
+        painter.end()
+        assert any(
+            image.pixelColor(x, y).alpha() > 0
+            for y in range(image.height())
+            for x in range(image.width())
+        )
