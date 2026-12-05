@@ -28,6 +28,7 @@ class PetMood(str, Enum):
     CALM = "calm"
     LOW_BATTERY = "low_battery"
     CHARGING = "charging"
+    OFFLINE = "offline"
     SLEEPING = "sleeping"
     DRAGGING = "dragging"
     BOUNCING = "bouncing"
@@ -51,12 +52,28 @@ class PetRenderState:
     online_count: int
     phase: float = 0.0
     blink_factor: float = 0.0  # 0=open, 1=closed
+    gaze_x: float = 0.0
+    gaze_y: float = 0.0
     hovered: bool = False
     is_dark_theme: bool = True
     accent_color: QColor = field(default_factory=lambda: QColor("#10B981"))
     summary_text: str = "--"
     devices: list = field(default_factory=list)  # list[PetDeviceBadge]
     opacity: float = 0.95
+
+    def __post_init__(self) -> None:
+        self.gaze_x = _clamp_gaze(self.gaze_x)
+        self.gaze_y = _clamp_gaze(self.gaze_y)
+
+
+def _clamp_gaze(value: float) -> float:
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(value):
+        return 0.0
+    return max(-1.0, min(1.0, value))
 
 
 def _draw_lightning(p: QPainter, cx: float, cy: float, size: float, fill: QColor, stroke: QColor) -> None:
@@ -425,7 +442,9 @@ def _draw_cat_body(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
     eye_y = visor_rect.center().y() - visor_h * 0.05
     eye_dx = visor_w * 0.22
     eye_col = QColor("#FACC15") if state.mood == PetMood.CHARGING else (
-        QColor("#FB7185") if state.mood == PetMood.LOW_BATTERY else QColor("#38BDF8")
+        QColor("#FB7185") if state.mood == PetMood.LOW_BATTERY else (
+            QColor("#94A3B8") if state.mood == PetMood.OFFLINE else QColor("#38BDF8")
+        )
     )
     if state.mood == PetMood.HAPPY or state.mood == PetMood.BOUNCING:
         eye_col = QColor("#34D399")
@@ -433,6 +452,8 @@ def _draw_cat_body(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
     p.setPen(QPen(eye_col, max(2.0, w * 0.028), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
     p.setBrush(Qt.BrushStyle.NoBrush)
 
+    gaze_dx = state.gaze_x * visor_w * 0.035
+    gaze_dy = state.gaze_y * visor_h * 0.035
     if state.mood == PetMood.SLEEPING or state.blink_factor > 0.7:
         # Closed gentle curved eyes
         for sx in (-1.0, 1.0):
@@ -442,6 +463,23 @@ def _draw_cat_body(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
                 200 * 16,
                 140 * 16,
             )
+    elif state.mood == PetMood.OFFLINE:
+        for sx in (-1.0, 1.0):
+            ex = cx + sx * eye_dx
+            p.drawArc(
+                QRectF(ex - visor_w * 0.10, eye_y - visor_h * 0.02, visor_w * 0.20, visor_h * 0.14),
+                200 * 16,
+                140 * 16,
+            )
+    elif state.hovered:
+        p.setPen(Qt.PenStyle.NoPen)
+        for sx in (-1.0, 1.0):
+            ex = cx + sx * eye_dx + gaze_dx
+            ey = eye_y + gaze_dy
+            p.setBrush(QBrush(eye_col))
+            p.drawEllipse(QPointF(ex, ey), visor_w * 0.06, visor_h * 0.095)
+            p.setBrush(QBrush(QColor("#FFFFFF")))
+            p.drawEllipse(QPointF(ex - visor_w * 0.018, ey - visor_h * 0.035), visor_w * 0.019, visor_h * 0.025)
     elif state.mood in (PetMood.HAPPY, PetMood.CHARGING, PetMood.BOUNCING):
         # Cheerful happy ^ ^ arc eyes
         for sx in (-1.0, 1.0):
@@ -497,6 +535,8 @@ def _draw_cat_body(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
     p.setBrush(Qt.BrushStyle.NoBrush)
     if state.mood == PetMood.LOW_BATTERY:
         p.drawArc(QRectF(cx - visor_w * 0.07, mouth_y, visor_w * 0.14, visor_h * 0.10), 20 * 16, 140 * 16)
+    elif state.mood == PetMood.OFFLINE:
+        p.drawLine(QPointF(cx - visor_w * 0.06, mouth_y), QPointF(cx + visor_w * 0.06, mouth_y))
     elif state.mood != PetMood.DRAGGING:
         p.drawArc(QRectF(cx - visor_w * 0.08, mouth_y - visor_h * 0.05, visor_w * 0.08, visor_h * 0.09), 190 * 16, 160 * 16)
         p.drawArc(QRectF(cx, mouth_y - visor_h * 0.05, visor_w * 0.08, visor_h * 0.09), 190 * 16, 160 * 16)

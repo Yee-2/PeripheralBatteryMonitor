@@ -10,7 +10,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QPoint, QPointF, QRect, QSize, Qt
-from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtGui import QEnterEvent, QWheelEvent
 from PyQt6.QtWidgets import QApplication, QPushButton
 
 from src.config import AppConfig, clone_config, load_config, save_config
@@ -86,7 +86,7 @@ from src.ui.floating_pet import (
 )
 from src.ui.icons import render_ui_icon, render_ui_pixmap
 from src.ui.main_window import MainWindow
-from src.ui.pet_renderer import PetMood
+from src.ui.pet_renderer import PetMood, PetRenderState
 from src.ui.settings_dialog import SettingsDialog
 from src.ui.theme import get_palette, get_stylesheet
 from src.ui.widgets_animated import (
@@ -497,7 +497,7 @@ def test_legacy_sidebar_setting_is_ignored(tmp_path: Path) -> None:
     assert getattr(cfg, "floating_sidebar_enabled", False) is False
 
 
-def test_pet_animation_remains_active_when_auto_peek_is_disabled() -> None:
+def test_pet_animation_is_idle_when_auto_peek_is_disabled() -> None:
     app = _ensure_qapp()
     pet = FloatingPetWidget(
         AppConfig(floating_pet_enabled=True, floating_pet_auto_peek=False)
@@ -505,11 +505,9 @@ def test_pet_animation_remains_active_when_auto_peek_is_disabled() -> None:
     pet.show()
     app.processEvents()
     active = pet._anim_timer.isActive()
-    idle_interval = pet._anim_timer.interval()
     pet.close()
 
-    assert active
-    assert idle_interval == 66
+    assert not active
 
 
 def test_auto_peek_timer_starts_when_enabled_at_runtime() -> None:
@@ -603,9 +601,11 @@ def test_hidden_pet_stops_animation_and_related_timers() -> None:
 
     for timer in (
         pet._anim_timer,
-        pet._hover_open_timer,
+        pet._click_timer,
         pet._hover_close_timer,
         pet._peek_timer,
+        pet._blink_timer,
+        pet._blink_close_timer,
     ):
         timer.start(1000)
     pet.set_enabled(False)
@@ -613,9 +613,11 @@ def test_hidden_pet_stops_animation_and_related_timers() -> None:
         not timer.isActive()
         for timer in (
             pet._anim_timer,
-            pet._hover_open_timer,
+            pet._click_timer,
             pet._hover_close_timer,
             pet._peek_timer,
+            pet._blink_timer,
+            pet._blink_close_timer,
         )
     )
     shimmer_stopped = not row._bar._shimmer_timer.isActive()
@@ -625,6 +627,102 @@ def test_hidden_pet_stops_animation_and_related_timers() -> None:
     assert all_stopped
     assert shimmer_stopped
     assert popup_hidden
+
+
+def test_single_click_bounces_without_opening_popup() -> None:
+    app = _ensure_qapp()
+    from PyQt6.QtTest import QTest
+
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=True))
+    pet.show()
+    app.processEvents()
+    pet._click_timer.setInterval(40)
+
+    QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=pet.rect().center())
+    QTest.qWait(70)
+    app.processEvents()
+
+    assert pet._bounce_ticks > 0
+    assert not pet._popup.isVisible()
+    pet.close()
+
+
+def test_double_click_opens_popup_without_single_click_action() -> None:
+    app = _ensure_qapp()
+    from PyQt6.QtTest import QTest
+
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=True))
+    pet.show()
+    app.processEvents()
+    pet._click_timer.setInterval(160)
+
+    QTest.mouseClick(pet, Qt.MouseButton.LeftButton, pos=pet.rect().center())
+    QTest.mouseDClick(pet, Qt.MouseButton.LeftButton, pos=pet.rect().center())
+    QTest.qWait(200)
+    app.processEvents()
+
+    assert pet._popup.isVisible()
+    assert pet._bounce_ticks == 0
+    pet.close()
+
+
+def test_current_mood_handles_offline_devices() -> None:
+    _ensure_qapp()
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=True))
+    pet.update_devices(
+        [
+            DeviceInfo(
+                device_id="bt:offline",
+                name="Offline Mouse",
+                brand="Generic",
+                category=DeviceCategory.MOUSE,
+                connection=ConnectionType.BLUETOOTH,
+                battery_percent=None,
+                status=BatteryStatus.UNKNOWN,
+                is_online=False,
+            )
+        ]
+    )
+
+    assert pet.current_mood() == PetMood.OFFLINE
+    pet.close()
+
+
+def test_render_state_clamps_gaze_offset() -> None:
+    state = PetRenderState(
+        mood=PetMood.CALM,
+        lowest_percent=55,
+        charging_count=0,
+        online_count=1,
+        gaze_x=2.5,
+        gaze_y=-3.0,
+    )
+
+    assert state.gaze_x == 1.0
+    assert state.gaze_y == -1.0
+
+
+def test_active_animation_starts_for_hover_or_bounce() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=True))
+    pet.show()
+    app.processEvents()
+    assert not pet._anim_timer.isActive()
+
+    pet._hovered = True
+    pet._update_animation_interval()
+    assert pet._anim_timer.isActive()
+    assert pet._anim_timer.interval() == pet.ACTIVE_ANIMATION_INTERVAL_MS
+
+    pet._hovered = False
+    pet._bounce_ticks = 3
+    pet._update_animation_interval()
+    assert pet._anim_timer.isActive()
+
+    pet._bounce_ticks = 0
+    pet._update_animation_interval()
+    assert not pet._anim_timer.isActive()
+    pet.close()
 
 
 def test_action_button_states_exist_in_both_themes() -> None:
@@ -845,7 +943,6 @@ def test_auto_hide_enters_compact_mode_for_all_edges() -> None:
 
 def test_hovering_compact_rail_restores_full_pet_size() -> None:
     app = _ensure_qapp()
-    from PyQt6.QtTest import QTest
 
     pet = FloatingPetWidget(
         AppConfig(
@@ -862,7 +959,9 @@ def test_hovering_compact_rail_restores_full_pet_size() -> None:
     pet._enter_peek()
     assert pet._compact_mode
 
-    QTest.mouseMove(pet, pet.rect().center())
+    center = QPointF(pet.rect().center())
+    global_center = QPointF(pet.mapToGlobal(pet.rect().center()))
+    QApplication.sendEvent(pet, QEnterEvent(center, center, global_center))
     app.processEvents()
 
     assert not pet._compact_mode

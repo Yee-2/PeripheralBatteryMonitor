@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import random
 from typing import Optional
 
 from PyQt6.QtCore import (
@@ -19,6 +20,7 @@ from PyQt6.QtCore import (
 from PyQt6.QtGui import (
     QAction,
     QColor,
+    QCursor,
     QGuiApplication,
     QMouseEvent,
     QPainter,
@@ -476,7 +478,6 @@ class FloatingPetWidget(QWidget):
 
     BASE_WIDTH = 96
     BASE_HEIGHT = 114
-    IDLE_ANIMATION_INTERVAL_MS = 66
     ACTIVE_ANIMATION_INTERVAL_MS = 33
 
     def __init__(self, config: AppConfig, parent: Optional[QWidget] = None) -> None:
@@ -484,12 +485,14 @@ class FloatingPetWidget(QWidget):
         self._config = clone_config(config)
         self._devices: list[DeviceInfo] = []
         self._phase = 0.0
-        self._blink_countdown = 120
         self._blink_factor = 0.0
+        self._gaze_x = 0.0
+        self._gaze_y = 0.0
         self._hovered = False
         self._dragging = False
         self._drag_moved = False
         self._drag_offset = QPoint()
+        self._suppress_next_click_release = False
         self._compact_mode = False
         self._full_size = QSize(self.BASE_WIDTH, self.BASE_HEIGHT)
         self._rail_layout: BatteryRailLayout = compute_battery_rail_layout(
@@ -520,13 +523,23 @@ class FloatingPetWidget(QWidget):
         self._popup.mouse_left.connect(self._on_hover_area_leave)
 
         self._anim_timer = QTimer(self)
-        self._anim_timer.setInterval(self.IDLE_ANIMATION_INTERVAL_MS)  # ~15fps while idle
+        self._anim_timer.setInterval(self.ACTIVE_ANIMATION_INTERVAL_MS)
         self._anim_timer.timeout.connect(self._tick_animation)
 
-        self._hover_open_timer = QTimer(self)
-        self._hover_open_timer.setSingleShot(True)
-        self._hover_open_timer.setInterval(250)
-        self._hover_open_timer.timeout.connect(self._show_popup)
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        hints = QGuiApplication.styleHints()
+        self._click_timer.setInterval(hints.mouseDoubleClickInterval() if hints is not None else 400)
+        self._click_timer.timeout.connect(self._handle_single_click)
+
+        self._blink_timer = QTimer(self)
+        self._blink_timer.setSingleShot(True)
+        self._blink_timer.timeout.connect(self._start_blink)
+
+        self._blink_close_timer = QTimer(self)
+        self._blink_close_timer.setSingleShot(True)
+        self._blink_close_timer.setInterval(120)
+        self._blink_close_timer.timeout.connect(self._finish_blink)
 
         self._hover_close_timer = QTimer(self)
         self._hover_close_timer.setSingleShot(True)
@@ -678,15 +691,16 @@ class FloatingPetWidget(QWidget):
             self._update_animation_interval()
             self.show()
             self.raise_()
-            if not self._anim_timer.isActive():
-                self._anim_timer.start()
             if self._config.floating_pet_keep_expanded:
                 self._show_popup()
         else:
             self._anim_timer.stop()
-            self._hover_open_timer.stop()
+            self._click_timer.stop()
             self._hover_close_timer.stop()
             self._peek_timer.stop()
+            self._blink_timer.stop()
+            self._blink_close_timer.stop()
+            self._blink_factor = 0.0
             if self._compact_mode:
                 self._set_compact_mode(False, animate=False)
             self._popup.hide()
@@ -713,13 +727,9 @@ class FloatingPetWidget(QWidget):
         if self._bounce_ticks > 0:
             return PetMood.BOUNCING
 
-        online_bat = [d for d in self._devices if d.battery_percent is not None and d.is_online]
-        if not self._devices or (
-            all(d.status == BatteryStatus.SLEEPING for d in self._devices) and not online_bat
-        ):
-            return PetMood.SLEEPING
-
-        if any(d.status == BatteryStatus.CHARGING for d in self._devices):
+        online_devices = [d for d in self._devices if d.is_online]
+        online_bat = [d for d in online_devices if d.battery_percent is not None]
+        if any(d.status == BatteryStatus.CHARGING for d in online_devices):
             return PetMood.CHARGING
 
         for d in online_bat:
@@ -731,8 +741,13 @@ class FloatingPetWidget(QWidget):
             if d.battery_percent is not None and d.battery_percent <= thresh:
                 return PetMood.LOW_BATTERY
 
+        if self._devices and not online_devices:
+            return PetMood.OFFLINE
+        if not self._devices or all(d.status == BatteryStatus.SLEEPING for d in online_devices):
+            return PetMood.SLEEPING
+
         bat_vals = [d.battery_percent for d in online_bat if d.battery_percent is not None]
-        if bat_vals and min(bat_vals) <= 50:
+        if not bat_vals or min(bat_vals) <= 50:
             return PetMood.CALM
         return PetMood.HAPPY
 
@@ -743,14 +758,18 @@ class FloatingPetWidget(QWidget):
         pool = online_bat or bat_devs
         lowest_dev = min(pool, key=lambda d: d.battery_percent if d.battery_percent is not None else 999) if pool else None
         lowest_pct = lowest_dev.battery_percent if lowest_dev else None
-        charging_cnt = sum(1 for d in self._devices if d.status == BatteryStatus.CHARGING)
+        charging_cnt = sum(1 for d in self._devices if d.is_online and d.status == BatteryStatus.CHARGING)
 
+        online_devices = [d for d in self._devices if d.is_online]
         if lowest_dev is not None and lowest_pct is not None:
             accent = battery_color(lowest_pct, lowest_dev.status)
             summary = f"{lowest_pct}%" if charging_cnt == 0 else f"⚡ {lowest_pct}%"
+        elif self._devices and not online_devices:
+            accent = QColor("#94A3B8")
+            summary = "离线"
         elif self._devices:
             accent = QColor("#38BDF8")
-            summary = "USB"
+            summary = "--"
         else:
             accent = QColor("#94A3B8")
             summary = "休眠"
@@ -762,9 +781,11 @@ class FloatingPetWidget(QWidget):
             mood=mood,
             lowest_percent=lowest_pct,
             charging_count=charging_cnt,
-            online_count=len(self._devices),
+            online_count=len(online_devices),
             phase=self._phase,
             blink_factor=self._blink_factor,
+            gaze_x=self._gaze_x,
+            gaze_y=self._gaze_y,
             hovered=self._hovered,
             is_dark_theme=self._config.theme != "light",
             accent_color=accent,
@@ -776,30 +797,59 @@ class FloatingPetWidget(QWidget):
         self._phase = (self._phase + 0.08) % math.tau
         if self._bounce_ticks > 0:
             self._bounce_ticks -= 1
-        self._blink_countdown -= 1
-        if self._blink_countdown <= 0:
-            self._blink_factor = 1.0
-            if self._blink_countdown <= -4:
-                self._blink_factor = 0.0
-                self._blink_countdown = 110
+            if self._bounce_ticks == 0:
+                self._update_animation_interval()
         self.update()
 
     def _update_animation_interval(self) -> None:
-        interval = (
-            self.ACTIVE_ANIMATION_INTERVAL_MS
-            if self._hovered or self._dragging
-            else self.IDLE_ANIMATION_INTERVAL_MS
+        should_run = (
+            self._config.floating_pet_enabled
+            and self.isVisible()
+            and not self._compact_mode
+            and (self._hovered or self._dragging or self._bounce_ticks > 0)
         )
-        if self._anim_timer.interval() != interval:
-            self._anim_timer.setInterval(interval)
-
-    def showEvent(self, event) -> None:
-        if self._config.floating_pet_enabled:
-            self._update_animation_interval()
+        if should_run:
+            if self._anim_timer.interval() != self.ACTIVE_ANIMATION_INTERVAL_MS:
+                self._anim_timer.setInterval(self.ACTIVE_ANIMATION_INTERVAL_MS)
             if not self._anim_timer.isActive():
                 self._anim_timer.start()
         else:
             self._anim_timer.stop()
+
+    def _schedule_next_blink(self) -> None:
+        if (
+            self._config.floating_pet_enabled
+            and self.isVisible()
+            and not self._compact_mode
+        ):
+            self._blink_timer.start(random.randint(3500, 6000))
+
+    def _start_blink(self) -> None:
+        if not self._config.floating_pet_enabled or not self.isVisible() or self._compact_mode:
+            return
+        self._blink_factor = 1.0
+        self.update()
+        self._blink_close_timer.start()
+
+    def _finish_blink(self) -> None:
+        self._blink_factor = 0.0
+        self.update()
+        self._schedule_next_blink()
+
+    def _handle_single_click(self) -> None:
+        if not self._config.floating_pet_enabled or not self.isVisible() or self._dragging:
+            return
+        self._bounce_ticks = 14
+        self._update_animation_interval()
+        self.update()
+
+    def showEvent(self, event) -> None:
+        if self._config.floating_pet_enabled:
+            self._update_animation_interval()
+            self._schedule_next_blink()
+        else:
+            self._anim_timer.stop()
+            self._blink_timer.stop()
         if (
             self._config.floating_pet_enabled
             and self._config.floating_pet_auto_peek
@@ -813,9 +863,12 @@ class FloatingPetWidget(QWidget):
 
     def hideEvent(self, event) -> None:
         self._anim_timer.stop()
-        self._hover_open_timer.stop()
+        self._click_timer.stop()
         self._hover_close_timer.stop()
         self._peek_timer.stop()
+        self._blink_timer.stop()
+        self._blink_close_timer.stop()
+        self._blink_factor = 0.0
         self._popup.hide()
         super().hideEvent(event)
 
@@ -837,20 +890,20 @@ class FloatingPetWidget(QWidget):
 
     def enterEvent(self, event) -> None:
         self._hovered = True
+        self._update_gaze(self.mapFromGlobal(QCursor.pos()))
         self._update_animation_interval()
         self._hover_close_timer.stop()
         self._peek_timer.stop()
         if self._compact_mode:
             self._exit_peek()
-        if not self._dragging:
-            self._hover_open_timer.start()
         self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
+        self._gaze_x = 0.0
+        self._gaze_y = 0.0
         self._update_animation_interval()
-        self._hover_open_timer.stop()
         if not self._config.floating_pet_keep_expanded:
             self._hover_close_timer.start()
         if self._config.floating_pet_auto_peek and self._config.floating_pet_mode == "edge_dock" and not self._dragging:
@@ -948,6 +1001,10 @@ class FloatingPetWidget(QWidget):
         self._pos_anim.stop()
         self._compact_mode = enabled
         if enabled:
+            self._anim_timer.stop()
+            self._blink_timer.stop()
+            self._blink_close_timer.stop()
+            self._blink_factor = 0.0
             self._update_compact_geometry(animate=animate)
             return
 
@@ -967,6 +1024,8 @@ class FloatingPetWidget(QWidget):
             self._animate_move(target)
         else:
             self.move(target)
+        self._schedule_next_blink()
+        self._update_animation_interval()
         self.update()
 
     def _animate_move(self, target: QPoint) -> None:
@@ -992,6 +1051,7 @@ class FloatingPetWidget(QWidget):
             event.ignore()
             return
         if event.button() == Qt.MouseButton.LeftButton:
+            self._click_timer.stop()
             self._drag_moved = False
             if not self._config.floating_pet_lock_pos:
                 self._dragging = True
@@ -1005,6 +1065,8 @@ class FloatingPetWidget(QWidget):
         if not self._config.floating_pet_enabled:
             event.ignore()
             return
+        if self._hovered:
+            self._update_gaze(event.position())
         if self._dragging and (event.buttons() & Qt.MouseButton.LeftButton):
             target = event.globalPosition().toPoint() - self._drag_offset
             if (target - self.pos()).manhattanLength() > 3:
@@ -1031,14 +1093,31 @@ class FloatingPetWidget(QWidget):
                     self._config.floating_pet_y = clamped.y()
                     self.config_changed.emit(self._config)
             else:
-                # Single click: trigger cute bounce & toggle popup
-                self._bounce_ticks = 14
-                if self._popup.isVisible() and not self._config.floating_pet_keep_expanded:
-                    self._popup.hide()
+                if self._suppress_next_click_release:
+                    self._suppress_next_click_release = False
                 else:
-                    self._show_popup()
+                    self._click_timer.start()
             self.update()
         super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if not self._config.floating_pet_enabled or event.button() != Qt.MouseButton.LeftButton:
+            event.ignore()
+            return
+        self._click_timer.stop()
+        self._suppress_next_click_release = True
+        self._bounce_ticks = 0
+        self._update_animation_interval()
+        self._show_popup()
+        self.update()
+        event.accept()
+
+    def _update_gaze(self, point) -> None:
+        if not self.width() or not self.height():
+            return
+        self._gaze_x = max(-1.0, min(1.0, (float(point.x()) - self.width() / 2) / (self.width() * 0.42)))
+        self._gaze_y = max(-1.0, min(1.0, (float(point.y()) - self.height() * 0.38) / (self.height() * 0.3)))
+        self.update()
 
     def _toggle_dock_mode(self) -> None:
         if self._config.floating_pet_mode == "edge_dock":
