@@ -32,7 +32,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          pytest -v tests
+          pytest -v tests --ignore=tests/test_live_hardware.py
 
       - name: Build installer and portable archive
         shell: powershell
