@@ -183,8 +183,11 @@ class MainWindow(QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(8)
 
-        filter_row = QHBoxLayout()
-        filter_row.setSpacing(6)
+        filter_track = QFrame()
+        filter_track.setObjectName("FilterTrack")
+        filter_row = QHBoxLayout(filter_track)
+        filter_row.setContentsMargins(3, 3, 3, 3)
+        filter_row.setSpacing(3)
         self._filter_buttons: dict[Optional[DeviceCategory], QPushButton] = {}
         self._filter_icon_names = {
             None: "all_devices",
@@ -206,8 +209,7 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _chk, c=cat: self._set_filter(c))
             filter_row.addWidget(btn)
             self._filter_buttons[cat] = btn
-        filter_row.addStretch()
-        left_layout.addLayout(filter_row)
+        left_layout.addWidget(filter_track)
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -253,7 +255,10 @@ class MainWindow(QMainWindow):
         self._hide_btn.setIcon(render_ui_icon("tray_hide", 16, ic_sec))
 
         for cat, btn in self._filter_buttons.items():
-            ic_col = "#FFFFFF" if btn.isChecked() else pal["text_muted"]
+            if btn.isChecked():
+                ic_col = "#FFFFFF" if self._config.theme == "dark" else pal["accent"]
+            else:
+                ic_col = pal["text_muted"]
             btn.setIcon(render_ui_icon(self._filter_icon_names[cat], 13, ic_col))
 
     def _set_filter(self, category: Optional[DeviceCategory]) -> None:

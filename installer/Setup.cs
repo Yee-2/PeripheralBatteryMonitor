@@ -23,7 +23,7 @@ namespace PeripheralBatteryMonitorSetup
     internal static class SetupProgram
     {
         internal const string AppDisplayName = "外设电量监控";
-        internal const string AppVersion = "3.0.0";
+        internal const string AppVersion = "3.0.1";
         internal const string ExeName = "PeripheralBatteryMonitor.exe";
         internal const string UninstName = "Uninstall.exe";
         private const string RegRunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -257,7 +257,7 @@ namespace PeripheralBatteryMonitorSetup
         public SetupForm(InstallOptions opts)
         {
             _opts = opts;
-            Text = "外设电量监控 v3.0.0 · 安装向导";
+            Text = "外设电量监控 v3.0.1 · 安装向导";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -280,7 +280,7 @@ namespace PeripheralBatteryMonitorSetup
             Controls.Add(banner);
 
             Label hTitle = new Label();
-            hTitle.Text = "外设电量监控  v3.0.0";
+            hTitle.Text = "外设电量监控  v3.0.1";
             hTitle.Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
             hTitle.ForeColor = Color.FromArgb(248, 250, 252);
             hTitle.Location = new Point(26, 16);

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
@@ -20,9 +21,9 @@ from PyQt6.QtWidgets import (
 
 from src.config import AppConfig
 from src.controls.models import ControlResult, DeviceParam, ParamType
-from src.models import DeviceInfo
-from src.ui.brand_assets import get_brand_logo_pixmap, get_device_visual_pixmap
-from src.ui.icons import connection_color, render_ui_icon
+from src.models import DeviceCategory, DeviceInfo
+from src.ui.brand_assets import get_brand_logo_pixmap
+from src.ui.icons import connection_color, render_ui_icon, render_ui_pixmap
 from src.ui.theme import get_palette
 from src.ui.widgets_animated import (
     AnimatedToggleSwitch,
@@ -76,16 +77,16 @@ class DeviceControlPanel(QWidget):
         hl.setContentsMargins(16, 14, 16, 14)
         hl.setSpacing(14)
 
-        self._gauge = CircularBatteryGauge(size=98, stroke_width=8.0)
+        self._gauge = CircularBatteryGauge(size=96, stroke_width=8.0)
         hl.addWidget(self._gauge)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(5)
+        info_col.setSpacing(6)
 
         top_name_row = QHBoxLayout()
         top_name_row.setSpacing(8)
         self._art_lbl = QLabel()
-        self._art_lbl.setFixedSize(28, 28)
+        self._art_lbl.setFixedSize(20, 20)
         top_name_row.addWidget(self._art_lbl)
 
         self._name_lbl = QLabel("请选择左侧外设")
@@ -93,7 +94,7 @@ class DeviceControlPanel(QWidget):
         top_name_row.addWidget(self._name_lbl, stretch=1)
 
         self._brand_ico_lbl = QLabel()
-        self._brand_ico_lbl.setFixedSize(22, 22)
+        self._brand_ico_lbl.setFixedSize(24, 24)
         top_name_row.addWidget(self._brand_ico_lbl)
         info_col.addLayout(top_name_row)
 
@@ -192,11 +193,16 @@ class DeviceControlPanel(QWidget):
     def _refresh_action_icons(self) -> None:
         pal = get_palette(self._config.theme)
         ic_sec = pal["text_secondary"]
+        ic_muted = pal["text_muted"]
         self._reload_btn.setIcon(render_ui_icon("refresh", 14, ic_sec))
         self._rename_btn.setIcon(render_ui_icon("rename", 14, ic_sec))
         self._icon_btn.setIcon(render_ui_icon("image", 14, ic_sec))
-        self._discard_btn.setIcon(render_ui_icon("undo", 14, ic_sec))
-        self._save_btn.setIcon(render_ui_icon("save", 14, "#FFFFFF"))
+        self._discard_btn.setIcon(
+            render_ui_icon("undo", 14, ic_sec if self._discard_btn.isEnabled() else ic_muted)
+        )
+        self._save_btn.setIcon(
+            render_ui_icon("save", 14, "#FFFFFF" if self._save_btn.isEnabled() else ic_muted)
+        )
 
     def update_config(self, config: AppConfig) -> None:
         old_theme = self._config.theme
@@ -205,9 +211,7 @@ class DeviceControlPanel(QWidget):
         if self._device is not None:
             self._update_header(self._device)
             if old_theme != config.theme and not self._loading:
-                is_dark = config.theme != "light"
-                for sw in self._body.findChildren(AnimatedToggleSwitch):
-                    sw.set_theme(is_dark)
+                self._render_params()
 
     def current_device_id(self) -> Optional[str]:
         return self._device.device_id if self._device is not None else None
@@ -329,18 +333,26 @@ class DeviceControlPanel(QWidget):
         self._gauge.set_state(dev.battery_percent, dev.status, animate=animate_gauge)
 
         display_name = self._config.custom_names.get(dev.device_id, dev.name)
-        custom_ico = self._config.custom_icons.get(dev.device_id, "")
         self._name_lbl.setText(display_name)
-        self._art_lbl.setPixmap(
-            get_device_visual_pixmap(dev, size=28, custom_icon_path=custom_ico, is_dark=is_dark)
-        )
-        self._brand_ico_lbl.setPixmap(get_brand_logo_pixmap(dev.brand, size=22))
+        cat_icon = {
+            DeviceCategory.MOUSE: "mouse",
+            DeviceCategory.HEADSET: "headset",
+            DeviceCategory.KEYBOARD: "keyboard",
+        }.get(dev.category, "all_devices")
+        self._art_lbl.setPixmap(render_ui_pixmap(cat_icon, 20, pal["accent"]))
+        self._brand_ico_lbl.setPixmap(get_brand_logo_pixmap(dev.brand, size=24))
 
         self._brand_badge.setText(dev.brand)
         ccol = connection_color(dev.connection)
+        pill_bg = QColor(ccol.red(), ccol.green(), ccol.blue(), 34 if is_dark else 26)
+        pill_bd = QColor(ccol.red(), ccol.green(), ccol.blue(), 110 if is_dark else 90)
+        pill_fg = ccol.lighter(135).name() if is_dark else ccol.darker(115).name()
         self._conn_badge.setText(dev.connection.label)
         self._conn_badge.setStyleSheet(
-            f"background-color: {ccol.name()}; color: #FFFFFF; border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600;"
+            f"background-color: rgba({pill_bg.red()}, {pill_bg.green()}, {pill_bg.blue()}, {pill_bg.alpha()}); "
+            f"color: {pill_fg}; "
+            f"border: 1px solid rgba({pill_bd.red()}, {pill_bd.green()}, {pill_bd.blue()}, {pill_bd.alpha()}); "
+            "border-radius: 6px; padding: 1px 8px; font-size: 11px; font-weight: 600;"
         )
         self._proto_badge.setText(dev.protocol or "")
 
@@ -414,6 +426,12 @@ class DeviceControlPanel(QWidget):
 
         self._body_layout.addWidget(self._build_personalization_section(self._device))
         self._body_layout.addStretch()
+
+        # Re-sync any uncommitted draft edits after theme switch
+        for key, val in self._draft_values.items():
+            binding = self._bindings.get(key)
+            if binding is not None:
+                binding.sync_widget(val)
         self._update_dirty_indicators()
 
     def _set_draft_value(self, key: str, value: Any) -> None:
@@ -465,6 +483,8 @@ class DeviceControlPanel(QWidget):
             self._discard_btn.setEnabled(False)
             self._save_btn.setEnabled(False)
             self._save_btn.setText("保存并应用")
+
+        self._refresh_action_icons()
 
     def _build_param_widget(self, param: DeviceParam) -> QWidget:
         row_frame = QFrame()
@@ -559,8 +579,11 @@ class DeviceControlPanel(QWidget):
 
         elif param.param_type == ParamType.CHOICE:
             vl.addLayout(_make_title_row())
-            brow = QHBoxLayout()
-            brow.setSpacing(6)
+            seg_wrap = QFrame()
+            seg_wrap.setObjectName("SegmentedGroup")
+            brow = QHBoxLayout(seg_wrap)
+            brow.setContentsMargins(3, 3, 3, 3)
+            brow.setSpacing(3)
             buttons: list[tuple[QPushButton, Any]] = []
             for text, cval in param.choices:
                 btn = QPushButton(text)
@@ -582,8 +605,11 @@ class DeviceControlPanel(QWidget):
             for btn, cval in buttons:
                 btn.clicked.connect(lambda _chk, v=cval: _on_choice_click(v))
 
-            brow.addStretch()
-            vl.addLayout(brow)
+            row_outer = QHBoxLayout()
+            row_outer.setContentsMargins(0, 0, 0, 0)
+            row_outer.addWidget(seg_wrap)
+            row_outer.addStretch()
+            vl.addLayout(row_outer)
             _apply_choice_ui(param.value)
             sync_fn = _apply_choice_ui
 
@@ -624,6 +650,9 @@ class DeviceControlPanel(QWidget):
         hdr.setProperty("role", "sectionTitle")
         sl.addWidget(hdr)
 
+        pal = get_palette(self._config.theme)
+        ic_sec = pal["text_secondary"]
+
         if dev.battery_percent is not None:
             row_frame = QFrame()
             row_frame.setObjectName("ParamRow")
@@ -632,7 +661,7 @@ class DeviceControlPanel(QWidget):
             trow.setContentsMargins(10, 6, 10, 6)
             trow.setSpacing(8)
 
-            tlbl = QLabel("单设备低电量提醒阈值：")
+            tlbl = QLabel("单设备低电量提醒阈值")
             tlbl.setProperty("role", "paramLabel")
             dirty_badge = QLabel("待保存")
             dirty_badge.setProperty("role", "dirtyBadge")
@@ -640,8 +669,9 @@ class DeviceControlPanel(QWidget):
 
             spin = NoWheelSpinBox()
             spin.setRange(0, 50)
+            spin.setSingleStep(5)
             spin.setSpecialValueText(f"跟随全局 ({self._config.low_battery_threshold}%)")
-            spin.setSuffix(" %")
+            spin.setSuffix("%")
             cur_val = int(self._config.device_low_thresholds.get(dev.device_id, 0))
             spin.setValue(cur_val)
             spin.valueChanged.connect(lambda v: self._set_draft_value("device_low_threshold", int(v)))
@@ -665,21 +695,25 @@ class DeviceControlPanel(QWidget):
             )
 
         icon_row = QHBoxLayout()
-        icon_row.setContentsMargins(10, 2, 10, 2)
+        icon_row.setContentsMargins(10, 4, 10, 2)
         icon_row.setSpacing(8)
-        icon_lbl = QLabel("设备展示图标：")
+        icon_lbl = QLabel("设备展示图标")
         icon_lbl.setProperty("role", "paramLabel")
         pick_btn = QPushButton("选择本地图片...")
         pick_btn.setProperty("btnRole", "secondary")
+        pick_btn.setIcon(render_ui_icon("folder", 14, ic_sec))
+        pick_btn.setIconSize(QSize(14, 14))
         pick_btn.clicked.connect(lambda: self.change_icon_requested.emit(dev.device_id))
         icon_row.addWidget(icon_lbl)
+        icon_row.addStretch()
         icon_row.addWidget(pick_btn)
         if dev.device_id in self._config.custom_icons:
             rst_btn = QPushButton("恢复默认")
             rst_btn.setProperty("btnRole", "secondary")
+            rst_btn.setIcon(render_ui_icon("undo", 14, ic_sec))
+            rst_btn.setIconSize(QSize(14, 14))
             rst_btn.clicked.connect(lambda: self.reset_icon_requested.emit(dev.device_id))
             icon_row.addWidget(rst_btn)
-        icon_row.addStretch()
         sl.addLayout(icon_row)
 
         return sec

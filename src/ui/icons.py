@@ -1,21 +1,21 @@
-"""Vector QPainter icons, high-DPI UI glyphs, dynamic tray battery icon, and multi-size .ico builder."""
+"""High-DPI Lucide SVG UI icons, vector peripheral glyphs, dynamic tray battery icon, and .ico builder."""
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from typing import Optional
 
 from PIL import Image
-from PyQt6.QtCore import QBuffer, QIODevice, QPointF, QRectF, Qt
+from PyQt6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
 from PyQt6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtSvg import QSvgRenderer
 
 from src.models import BatteryStatus, ConnectionType, DeviceCategory
 
 
 def battery_color(percent: Optional[int], status: BatteryStatus) -> QColor:
     if status == BatteryStatus.WIRED_POWER or percent is None:
-        return QColor("#38BDF8")
+        return QColor("#0EA5E9")
     if status == BatteryStatus.SLEEPING:
         return QColor("#94A3B8")
     if status == BatteryStatus.FULL:
@@ -35,6 +35,175 @@ def connection_color(conn: ConnectionType) -> QColor:
     }.get(conn, QColor("#64748B"))
 
 
+# Standard Lucide 24x24 stroke-2 geometry paths
+_LUCIDE_SVGS: dict[str, str] = {
+    "refresh": (
+        '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/>'
+        '<path d="M21 3v5h-5"/>'
+        '<path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/>'
+        '<path d="M8 16H3v5"/>'
+    ),
+    "settings": (
+        '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>'
+        '<circle cx="12" cy="12" r="3"/>'
+    ),
+    "tray_hide": (
+        '<rect width="18" height="18" x="3" y="3" rx="3"/>'
+        '<path d="M3 15h18"/>'
+        '<path d="M12 7v5"/>'
+        '<path d="m9 10 3 3 3-3"/>'
+    ),
+    "pin": (
+        '<path d="M12 17v5"/>'
+        '<path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>'
+    ),
+    "pin_filled": (
+        '<path d="M12 17v5"/>'
+        '<path fill="{color}" d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>'
+    ),
+    "rename": (
+        '<path d="M12 20h9"/>'
+        '<path d="M16.376 3.622a1 1 0 0 1 3.002 3.002L7.368 18.635a2 2 0 0 1-.855.506l-2.872.838a.5.5 0 0 1-.62-.62l.838-2.872a2 2 0 0 1 .506-.854z"/>'
+    ),
+    "image": (
+        '<rect width="18" height="18" x="3" y="3" rx="3" ry="3"/>'
+        '<circle cx="9" cy="9" r="2"/>'
+        '<path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>'
+    ),
+    "folder": (
+        '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>'
+    ),
+    "download": (
+        '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
+        '<polyline points="7 10 12 15 17 10"/>'
+        '<line x1="12" x2="12" y1="15" y2="3"/>'
+    ),
+    "pet": (
+        '<path d="M12 5c.67 0 1.35.09 2 .26 1.78-2 5.03-2.84 6.42-2.26 1.4.58-.42 7-.42 7 .57 1.07 1 2.24 1 3.44C21 17.9 16.97 21 12 21s-9-3.1-9-7.56c0-1.25.5-2.4 1-3.44 0 0-1.89-6.42-.5-7 1.39-.58 4.72.23 6.5 2.23A9.04 9.04 0 0 1 12 5Z"/>'
+        '<path d="M8 14v.5"/>'
+        '<path d="M16 14v.5"/>'
+        '<path d="M11.25 16.25h1.5L12 17l-.75-.75Z"/>'
+    ),
+    "theme_dark": (
+        '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'
+    ),
+    "theme_light": (
+        '<circle cx="12" cy="12" r="4"/>'
+        '<path d="M12 2v2"/>'
+        '<path d="M12 20v2"/>'
+        '<path d="m4.93 4.93 1.41 1.41"/>'
+        '<path d="m17.66 17.66 1.41 1.41"/>'
+        '<path d="M2 12h2"/>'
+        '<path d="M20 12h2"/>'
+        '<path d="m6.34 17.66-1.41 1.41"/>'
+        '<path d="m19.07 4.93-1.41 1.41"/>'
+    ),
+    "save": (
+        '<path d="M21.801 10A10 10 0 1 1 17 3.335"/>'
+        '<path d="m9 11 3 3L22 4"/>'
+    ),
+    "undo": (
+        '<path d="M3 7v6h6"/>'
+        '<path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>'
+    ),
+    "bolt": (
+        '<path fill="{color}" d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/>'
+    ),
+    "sleep": (
+        '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/>'
+        '<path d="M19 3v4"/>'
+        '<path d="M21 5h-4"/>'
+    ),
+    "warning": (
+        '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>'
+        '<path d="M12 9v4"/>'
+        '<path d="M12 17h.01"/>'
+    ),
+    "bluetooth": (
+        '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>'
+    ),
+    "wireless_24g": (
+        '<path d="M12 20h.01"/>'
+        '<path d="M8.5 16.429a5 5 0 0 1 7 0"/>'
+        '<path d="M5 12.859a10 10 0 0 1 14 0"/>'
+        '<path d="M2 8.82a15 15 0 0 1 20 0"/>'
+    ),
+    "wired": (
+        '<path d="M12 22v-5"/>'
+        '<path d="M9 8V2"/>'
+        '<path d="M15 8V2"/>'
+        '<path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>'
+    ),
+    "mouse": (
+        '<rect x="6" y="3" width="12" height="18" rx="6"/>'
+        '<path d="M12 7v4"/>'
+    ),
+    "headset": (
+        '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>'
+    ),
+    "keyboard": (
+        '<rect width="20" height="14" x="2" y="5" rx="2.5"/>'
+        '<path d="M6 9h.01"/>'
+        '<path d="M10 9h.01"/>'
+        '<path d="M14 9h.01"/>'
+        '<path d="M18 9h.01"/>'
+        '<path d="M6 12h.01"/>'
+        '<path d="M10 12h.01"/>'
+        '<path d="M14 12h.01"/>'
+        '<path d="M18 12h.01"/>'
+        '<path d="M7 15h10"/>'
+    ),
+    "all_devices": (
+        '<rect width="7" height="7" x="3" y="3" rx="1.5"/>'
+        '<rect width="7" height="7" x="14" y="3" rx="1.5"/>'
+        '<rect width="7" height="7" x="14" y="14" rx="1.5"/>'
+        '<rect width="7" height="7" x="3" y="14" rx="1.5"/>'
+    ),
+    "open_window": (
+        '<path d="M15 3h6v6"/>'
+        '<path d="M10 14 21 3"/>'
+        '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'
+    ),
+    "close": (
+        '<path d="M18 6 6 18"/>'
+        '<path d="m6 6 12 12"/>'
+    ),
+    "lock": (
+        '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>'
+        '<path d="M7 11V7a5 5 0 0 1 10 0v4"/>'
+    ),
+    "unlock": (
+        '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>'
+        '<path d="M7 11V7a5 5 0 0 1 9.9-1"/>'
+    ),
+    "dock_edge": (
+        '<rect width="18" height="18" x="3" y="3" rx="2.5"/>'
+        '<path d="M15 3v18"/>'
+        '<path fill="{color}" d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4z" opacity="0.35"/>'
+    ),
+    "minus": (
+        '<path d="M5 12h14"/>'
+    ),
+    "plus": (
+        '<path d="M5 12h14"/>'
+        '<path d="M12 5v14"/>'
+    ),
+    "chevron_down": (
+        '<path d="m6 9 6 6 6-6"/>'
+    ),
+    "cpu": (
+        '<rect width="16" height="16" x="4" y="4" rx="2"/>'
+        '<rect width="6" height="6" x="9" y="9" rx="1"/>'
+        '<path d="M15 2v2"/><path d="M15 20v2"/>'
+        '<path d="M2 15h2"/><path d="M2 9h2"/>'
+        '<path d="M20 15h2"/><path d="M20 9h2"/>'
+        '<path d="M9 2v2"/><path d="M9 20v2"/>'
+    ),
+    "activity": (
+        '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>'
+    ),
+}
+
 _UI_ICON_CACHE: dict[tuple[str, int, str, float], QPixmap] = {}
 
 
@@ -44,8 +213,9 @@ def render_ui_pixmap(
     color: str | QColor = "#E2E8F0",
     dpr: float = 2.0,
 ) -> QPixmap:
-    """Render a crisp high-DPI vector UI icon using QPainter paths."""
+    """Render a crisp high-DPI Lucide vector UI icon via QSvgRenderer."""
     qcol = QColor(color)
+    hex_col = qcol.name(QColor.NameFormat.HexRgb)
     scale = max(1.0, float(dpr))
     cache_key = (name, int(size), qcol.name(QColor.NameFormat.HexArgb), scale)
     cached = _UI_ICON_CACHE.get(cache_key)
@@ -57,255 +227,18 @@ def render_ui_pixmap(
     pm.fill(Qt.GlobalColor.transparent)
     pm.setDevicePixelRatio(scale)
 
+    body = _LUCIDE_SVGS.get(name, _LUCIDE_SVGS["all_devices"]).format(color=hex_col)
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" '
+        f'viewBox="0 0 24 24" fill="none" stroke="{hex_col}" stroke-width="2" '
+        f'stroke-linecap="round" stroke-linejoin="round">{body}</svg>'
+    )
+    renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-
-    s = float(size)
-    stroke_w = max(1.4, s * 0.105)
-    pen = QPen(
-        qcol,
-        stroke_w,
-        Qt.PenStyle.SolidLine,
-        Qt.PenCapStyle.RoundCap,
-        Qt.PenJoinStyle.RoundJoin,
-    )
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-
-    def _pt(nx: float, ny: float) -> QPointF:
-        return QPointF(s * nx, s * ny)
-
-    if name == "refresh":
-        arc = QRectF(s * 0.17, s * 0.17, s * 0.66, s * 0.66)
-        p.drawArc(arc, 40 * 16, 285 * 16)
-        arrow = QPainterPath()
-        arrow.moveTo(_pt(0.79, 0.19))
-        arrow.lineTo(_pt(0.83, 0.40))
-        arrow.lineTo(_pt(0.62, 0.37))
-        p.drawPath(arrow)
-
-    elif name == "settings":
-        p.drawEllipse(_pt(0.50, 0.50), s * 0.15, s * 0.15)
-        p.drawEllipse(_pt(0.50, 0.50), s * 0.28, s * 0.28)
-        for i in range(8):
-            ang = math.radians(i * 45.0)
-            p.drawLine(
-                QPointF(s * 0.50 + math.cos(ang) * s * 0.28, s * 0.50 + math.sin(ang) * s * 0.28),
-                QPointF(s * 0.50 + math.cos(ang) * s * 0.39, s * 0.50 + math.sin(ang) * s * 0.39),
-            )
-
-    elif name == "tray_hide":
-        p.drawRoundedRect(QRectF(s * 0.16, s * 0.20, s * 0.68, s * 0.60), s * 0.12, s * 0.12)
-        p.drawLine(_pt(0.18, 0.64), _pt(0.82, 0.64))
-        p.drawLine(_pt(0.50, 0.30), _pt(0.50, 0.54))
-        p.drawLine(_pt(0.39, 0.44), _pt(0.50, 0.55))
-        p.drawLine(_pt(0.61, 0.44), _pt(0.50, 0.55))
-
-    elif name in ("pin", "pin_filled"):
-        p.save()
-        p.translate(s * 0.50, s * 0.50)
-        p.rotate(35)
-        head = QPainterPath()
-        head.moveTo(-s * 0.16, -s * 0.28)
-        head.lineTo(s * 0.16, -s * 0.28)
-        head.lineTo(s * 0.11, -s * 0.04)
-        head.lineTo(s * 0.22, s * 0.08)
-        head.lineTo(-s * 0.22, s * 0.08)
-        head.lineTo(-s * 0.11, -s * 0.04)
-        head.closeSubpath()
-        if name == "pin_filled":
-            p.setBrush(QBrush(qcol))
-        p.drawPath(head)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawLine(QPointF(0, s * 0.08), QPointF(0, s * 0.34))
-        p.restore()
-
-    elif name == "rename":
-        path = QPainterPath()
-        path.moveTo(_pt(0.20, 0.80))
-        path.lineTo(_pt(0.25, 0.61))
-        path.lineTo(_pt(0.67, 0.19))
-        path.lineTo(_pt(0.81, 0.33))
-        path.lineTo(_pt(0.39, 0.75))
-        path.closeSubpath()
-        p.drawPath(path)
-        p.drawLine(_pt(0.59, 0.27), _pt(0.73, 0.41))
-
-    elif name == "image":
-        p.drawRoundedRect(QRectF(s * 0.14, s * 0.18, s * 0.72, s * 0.64), s * 0.12, s * 0.12)
-        p.setBrush(QBrush(qcol))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(_pt(0.34, 0.37), s * 0.065, s * 0.065)
-        p.setPen(pen)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        mt = QPainterPath()
-        mt.moveTo(_pt(0.22, 0.72))
-        mt.lineTo(_pt(0.43, 0.50))
-        mt.lineTo(_pt(0.57, 0.63))
-        mt.lineTo(_pt(0.68, 0.52))
-        mt.lineTo(_pt(0.80, 0.72))
-        p.drawPath(mt)
-
-    elif name == "pet":
-        # Cute cyber cat/bot silhouette
-        head = QPainterPath()
-        head.moveTo(_pt(0.22, 0.40))
-        head.lineTo(_pt(0.25, 0.16))
-        head.lineTo(_pt(0.41, 0.30))
-        head.lineTo(_pt(0.59, 0.30))
-        head.lineTo(_pt(0.75, 0.16))
-        head.lineTo(_pt(0.78, 0.40))
-        head.quadTo(_pt(0.84, 0.76), _pt(0.50, 0.82))
-        head.quadTo(_pt(0.16, 0.76), _pt(0.22, 0.40))
-        p.drawPath(head)
-        p.setBrush(QBrush(qcol))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(_pt(0.39, 0.52), s * 0.055, s * 0.055)
-        p.drawEllipse(_pt(0.61, 0.52), s * 0.055, s * 0.055)
-
-    elif name == "theme_dark":
-        # Crescent moon
-        moon = QPainterPath()
-        moon.addEllipse(QRectF(s * 0.18, s * 0.18, s * 0.64, s * 0.64))
-        cut = QPainterPath()
-        cut.addEllipse(QRectF(s * 0.38, s * 0.12, s * 0.56, s * 0.56))
-        p.setBrush(QBrush(qcol))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawPath(moon.subtracted(cut))
-
-    elif name == "theme_light":
-        # Sun
-        p.setBrush(QBrush(qcol))
-        p.drawEllipse(_pt(0.50, 0.50), s * 0.17, s * 0.17)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        for i in range(8):
-            ang = math.radians(i * 45.0)
-            p.drawLine(
-                QPointF(s * 0.50 + math.cos(ang) * s * 0.27, s * 0.50 + math.sin(ang) * s * 0.27),
-                QPointF(s * 0.50 + math.cos(ang) * s * 0.38, s * 0.50 + math.sin(ang) * s * 0.38),
-            )
-
-    elif name == "save":
-        p.drawRoundedRect(QRectF(s * 0.16, s * 0.16, s * 0.68, s * 0.68), s * 0.10, s * 0.10)
-        p.drawLine(_pt(0.30, 0.52), _pt(0.45, 0.67))
-        p.drawLine(_pt(0.45, 0.67), _pt(0.72, 0.36))
-
-    elif name == "undo":
-        arc = QRectF(s * 0.22, s * 0.26, s * 0.58, s * 0.52)
-        p.drawArc(arc, -45 * 16, 200 * 16)
-        p.drawLine(_pt(0.24, 0.48), _pt(0.24, 0.27))
-        p.drawLine(_pt(0.24, 0.48), _pt(0.44, 0.48))
-
-    elif name == "bolt":
-        bolt = QPainterPath()
-        bolt.moveTo(_pt(0.56, 0.12))
-        bolt.lineTo(_pt(0.26, 0.54))
-        bolt.lineTo(_pt(0.48, 0.54))
-        bolt.lineTo(_pt(0.42, 0.88))
-        bolt.lineTo(_pt(0.74, 0.44))
-        bolt.lineTo(_pt(0.52, 0.44))
-        bolt.closeSubpath()
-        p.setBrush(QBrush(qcol))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawPath(bolt)
-
-    elif name == "sleep":
-        # Stylized Z + moon dot
-        p.drawLine(_pt(0.22, 0.32), _pt(0.50, 0.32))
-        p.drawLine(_pt(0.50, 0.32), _pt(0.22, 0.64))
-        p.drawLine(_pt(0.22, 0.64), _pt(0.50, 0.64))
-        p.drawLine(_pt(0.56, 0.46), _pt(0.78, 0.46))
-        p.drawLine(_pt(0.78, 0.46), _pt(0.56, 0.72))
-        p.drawLine(_pt(0.56, 0.72), _pt(0.78, 0.72))
-
-    elif name == "warning":
-        tri = QPainterPath()
-        tri.moveTo(_pt(0.50, 0.16))
-        tri.lineTo(_pt(0.86, 0.82))
-        tri.lineTo(_pt(0.14, 0.82))
-        tri.closeSubpath()
-        p.drawPath(tri)
-        p.drawLine(_pt(0.50, 0.40), _pt(0.50, 0.59))
-        p.setBrush(QBrush(qcol))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(_pt(0.50, 0.71), s * 0.045, s * 0.045)
-
-    elif name == "bluetooth":
-        bt = QPainterPath()
-        bt.moveTo(_pt(0.34, 0.34))
-        bt.lineTo(_pt(0.68, 0.66))
-        bt.lineTo(_pt(0.50, 0.84))
-        bt.lineTo(_pt(0.50, 0.16))
-        bt.lineTo(_pt(0.68, 0.34))
-        bt.lineTo(_pt(0.34, 0.66))
-        p.drawPath(bt)
-
-    elif name == "wireless_24g":
-        p.drawArc(QRectF(s * 0.16, s * 0.18, s * 0.68, s * 0.68), 35 * 16, 110 * 16)
-        p.drawArc(QRectF(s * 0.30, s * 0.32, s * 0.40, s * 0.40), 35 * 16, 110 * 16)
-        p.setBrush(QBrush(qcol))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.drawEllipse(_pt(0.50, 0.69), s * 0.07, s * 0.07)
-
-    elif name == "wired":
-        p.drawRoundedRect(QRectF(s * 0.32, s * 0.16, s * 0.36, s * 0.28), s * 0.05, s * 0.05)
-        p.drawLine(_pt(0.42, 0.16), _pt(0.42, 0.09))
-        p.drawLine(_pt(0.58, 0.16), _pt(0.58, 0.09))
-        p.drawLine(_pt(0.50, 0.44), _pt(0.50, 0.86))
-        p.drawLine(_pt(0.36, 0.62), _pt(0.64, 0.62))
-
-    elif name == "mouse":
-        p.drawRoundedRect(QRectF(s * 0.27, s * 0.14, s * 0.46, s * 0.72), s * 0.22, s * 0.22)
-        p.drawLine(_pt(0.50, 0.14), _pt(0.50, 0.44))
-        p.drawLine(_pt(0.28, 0.44), _pt(0.72, 0.44))
-
-    elif name == "headset":
-        p.drawArc(QRectF(s * 0.20, s * 0.18, s * 0.60, s * 0.56), 0 * 16, 180 * 16)
-        p.drawRoundedRect(QRectF(s * 0.14, s * 0.46, s * 0.16, s * 0.30), s * 0.06, s * 0.06)
-        p.drawRoundedRect(QRectF(s * 0.70, s * 0.46, s * 0.16, s * 0.30), s * 0.06, s * 0.06)
-
-    elif name == "keyboard":
-        p.drawRoundedRect(QRectF(s * 0.10, s * 0.26, s * 0.80, s * 0.48), s * 0.09, s * 0.09)
-        p.setBrush(QBrush(qcol))
-        p.setPen(Qt.PenStyle.NoPen)
-        for col in range(4):
-            p.drawRoundedRect(QRectF(s * (0.20 + col * 0.16), s * 0.37, s * 0.10, s * 0.08), s * 0.02, s * 0.02)
-        p.drawRoundedRect(QRectF(s * 0.26, s * 0.54, s * 0.48, s * 0.08), s * 0.02, s * 0.02)
-
-    elif name == "all_devices":
-        p.drawRoundedRect(QRectF(s * 0.16, s * 0.16, s * 0.28, s * 0.28), s * 0.06, s * 0.06)
-        p.drawRoundedRect(QRectF(s * 0.56, s * 0.16, s * 0.28, s * 0.28), s * 0.06, s * 0.06)
-        p.drawRoundedRect(QRectF(s * 0.16, s * 0.56, s * 0.28, s * 0.28), s * 0.06, s * 0.06)
-        p.drawRoundedRect(QRectF(s * 0.56, s * 0.56, s * 0.28, s * 0.28), s * 0.06, s * 0.06)
-
-    elif name == "open_window":
-        p.drawRoundedRect(QRectF(s * 0.16, s * 0.24, s * 0.60, s * 0.60), s * 0.10, s * 0.10)
-        p.drawLine(_pt(0.52, 0.48), _pt(0.84, 0.16))
-        p.drawLine(_pt(0.62, 0.16), _pt(0.84, 0.16))
-        p.drawLine(_pt(0.84, 0.16), _pt(0.84, 0.38))
-
-    elif name == "close":
-        p.drawLine(_pt(0.24, 0.24), _pt(0.76, 0.76))
-        p.drawLine(_pt(0.76, 0.24), _pt(0.24, 0.76))
-
-    elif name in ("lock", "unlock"):
-        p.drawRoundedRect(QRectF(s * 0.22, s * 0.44, s * 0.56, s * 0.40), s * 0.09, s * 0.09)
-        shackle = QRectF(s * 0.32, s * 0.18, s * 0.36, s * 0.34)
-        if name == "lock":
-            p.drawArc(shackle, 0 * 16, 180 * 16)
-            p.drawLine(_pt(0.32, 0.35), _pt(0.32, 0.44))
-            p.drawLine(_pt(0.68, 0.35), _pt(0.68, 0.44))
-        else:
-            p.drawArc(shackle, 20 * 16, 160 * 16)
-            p.drawLine(_pt(0.32, 0.35), _pt(0.32, 0.44))
-
-    elif name == "dock_edge":
-        p.drawRoundedRect(QRectF(s * 0.14, s * 0.18, s * 0.72, s * 0.64), s * 0.10, s * 0.10)
-        p.setBrush(QBrush(qcol))
-        p.drawRoundedRect(QRectF(s * 0.62, s * 0.26, s * 0.16, s * 0.48), s * 0.05, s * 0.05)
-
+    renderer.render(p, QRectF(0, 0, float(size), float(size)))
     p.end()
+
     _UI_ICON_CACHE[cache_key] = pm
     return pm
 
@@ -322,59 +255,26 @@ def render_ui_icon(
 def draw_category_pixmap(
     category: DeviceCategory, size: int = 36, color: Optional[QColor] = None
 ) -> QPixmap:
+    name_map = {
+        DeviceCategory.MOUSE: "mouse",
+        DeviceCategory.HEADSET: "headset",
+        DeviceCategory.KEYBOARD: "keyboard",
+    }
+    icon_name = name_map.get(category)
+    if icon_name:
+        return render_ui_pixmap(icon_name, size=size, color=color or QColor("#E2E8F0"))
+
     pm = QPixmap(size, size)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
     fg = color or QColor("#E2E8F0")
-    pen = QPen(fg, max(1.6, size * 0.065), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
-    p.setPen(pen)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-
+    p.setPen(QPen(fg, max(1.6, size * 0.065), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     s = float(size)
-    if category == DeviceCategory.MOUSE:
-        body = QRectF(s * 0.27, s * 0.14, s * 0.46, s * 0.72)
-        p.drawRoundedRect(body, s * 0.22, s * 0.22)
-        p.drawLine(QPointF(s * 0.50, s * 0.14), QPointF(s * 0.50, s * 0.44))
-        p.drawLine(QPointF(s * 0.27, s * 0.44), QPointF(s * 0.73, s * 0.44))
-        wheel = QRectF(s * 0.46, s * 0.24, s * 0.08, s * 0.13)
-        p.setBrush(QBrush(fg))
-        p.drawRoundedRect(wheel, s * 0.04, s * 0.04)
-
-    elif category == DeviceCategory.HEADSET:
-        arc_rect = QRectF(s * 0.20, s * 0.18, s * 0.60, s * 0.60)
-        p.drawArc(arc_rect, 0 * 16, 180 * 16)
-        p.setBrush(QBrush(fg))
-        left_cup = QRectF(s * 0.14, s * 0.46, s * 0.15, s * 0.30)
-        right_cup = QRectF(s * 0.71, s * 0.46, s * 0.15, s * 0.30)
-        p.drawRoundedRect(left_cup, s * 0.06, s * 0.06)
-        p.drawRoundedRect(right_cup, s * 0.06, s * 0.06)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawLine(QPointF(s * 0.22, s * 0.76), QPointF(s * 0.42, s * 0.86))
-
-    elif category == DeviceCategory.KEYBOARD:
-        board = QRectF(s * 0.10, s * 0.26, s * 0.80, s * 0.48)
-        p.drawRoundedRect(board, s * 0.09, s * 0.09)
-        p.setBrush(QBrush(fg))
-        p.setPen(Qt.PenStyle.NoPen)
-        for row, y in enumerate((0.36, 0.48, 0.60)):
-            if row < 2:
-                for col in range(5):
-                    x = 0.18 + col * 0.14
-                    p.drawRoundedRect(QRectF(s * x, s * y, s * 0.09, s * 0.07), s * 0.02, s * 0.02)
-            else:
-                p.drawRoundedRect(QRectF(s * 0.18, s * y, s * 0.09, s * 0.07), s * 0.02, s * 0.02)
-                p.drawRoundedRect(QRectF(s * 0.31, s * y, s * 0.38, s * 0.07), s * 0.02, s * 0.02)
-                p.drawRoundedRect(QRectF(s * 0.73, s * y, s * 0.09, s * 0.07), s * 0.02, s * 0.02)
-
-    else:
-        bat = QRectF(s * 0.18, s * 0.30, s * 0.56, s * 0.40)
-        p.drawRoundedRect(bat, s * 0.07, s * 0.07)
-        p.setBrush(QBrush(fg))
-        p.drawRoundedRect(QRectF(s * 0.74, s * 0.42, s * 0.08, s * 0.16), s * 0.02, s * 0.02)
-        p.drawRoundedRect(QRectF(s * 0.25, s * 0.37, s * 0.32, s * 0.26), s * 0.03, s * 0.03)
-
+    p.drawRoundedRect(QRectF(s * 0.18, s * 0.30, s * 0.56, s * 0.40), s * 0.07, s * 0.07)
+    p.setBrush(QBrush(fg))
+    p.drawRoundedRect(QRectF(s * 0.74, s * 0.42, s * 0.08, s * 0.16), s * 0.02, s * 0.02)
+    p.drawRoundedRect(QRectF(s * 0.25, s * 0.37, s * 0.32, s * 0.26), s * 0.03, s * 0.03)
     p.end()
     return pm
 

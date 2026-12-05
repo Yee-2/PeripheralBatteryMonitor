@@ -1,4 +1,4 @@
-"""Custom 60fps animated & wheel-safe PyQt6 widgets."""
+"""Custom 60fps animated & wheel-safe PyQt6 widgets including Modern Stepper & Vector ComboBox."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from typing import Optional
 
 from PyQt6.QtCore import (
     QEasingCurve,
+    QEvent,
     QPointF,
     QPropertyAnimation,
     QRectF,
@@ -15,11 +16,14 @@ from PyQt6.QtCore import (
     QTimer,
     QVariantAnimation,
     pyqtProperty,
+    pyqtSignal,
 )
 from PyQt6.QtGui import (
     QBrush,
     QColor,
     QFont,
+    QFontMetrics,
+    QKeyEvent,
     QLinearGradient,
     QMouseEvent,
     QPainter,
@@ -33,15 +37,16 @@ from PyQt6.QtWidgets import (
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
+    QListView,
+    QPushButton,
     QSlider,
-    QSpinBox,
     QStyle,
     QStyleOptionSlider,
     QWidget,
 )
 
 from src.models import BatteryStatus
-from src.ui.icons import battery_color
+from src.ui.icons import battery_color, render_ui_icon, render_ui_pixmap
 
 
 class NoWheelSlider(QSlider):
@@ -88,32 +93,207 @@ class NoWheelSlider(QSlider):
         super().mousePressEvent(event)
 
 
-class NoWheelSpinBox(QSpinBox):
-    """QSpinBox that ignores wheel events when unfocused so outer scroll areas never accidentally alter values."""
+class NoWheelSpinBox(QFrame):
+    """Modern segmented capsule stepper [ - | value | + ] replacing native QSpinBox arrows."""
+
+    valueChanged = pyqtSignal(int)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self.setObjectName("ModernStepper")
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setFixedHeight(32)
+
+        self._min = 0
+        self._max = 100
+        self._step = 1
+        self._val = 0
+        self._suffix = ""
+        self._special_text = ""
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 3, 3, 3)
+        lay.setSpacing(2)
+
+        self._dec_btn = QPushButton()
+        self._dec_btn.setObjectName("StepperBtn")
+        self._dec_btn.setFixedSize(26, 24)
+        self._dec_btn.setIconSize(QSize(13, 13))
+        self._dec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._dec_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._dec_btn.setAutoRepeat(True)
+        self._dec_btn.setAutoRepeatDelay(320)
+        self._dec_btn.setAutoRepeatInterval(65)
+        self._dec_btn.clicked.connect(self._step_down)
+
+        self._val_lbl = QLabel("0")
+        self._val_lbl.setObjectName("StepperText")
+        self._val_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self._inc_btn = QPushButton()
+        self._inc_btn.setObjectName("StepperBtn")
+        self._inc_btn.setFixedSize(26, 24)
+        self._inc_btn.setIconSize(QSize(13, 13))
+        self._inc_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._inc_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._inc_btn.setAutoRepeat(True)
+        self._inc_btn.setAutoRepeatDelay(320)
+        self._inc_btn.setAutoRepeatInterval(65)
+        self._inc_btn.clicked.connect(self._step_up)
+
+        lay.addWidget(self._dec_btn)
+        lay.addWidget(self._val_lbl, stretch=1)
+        lay.addWidget(self._inc_btn)
+
+        self._refresh_display()
+
+    def minimum(self) -> int:
+        return self._min
+
+    def maximum(self) -> int:
+        return self._max
+
+    def singleStep(self) -> int:
+        return self._step
+
+    def setSingleStep(self, step: int) -> None:
+        self._step = max(1, int(step))
+
+    def setRange(self, min_val: int, max_val: int) -> None:
+        self._min = int(min_val)
+        self._max = max(self._min, int(max_val))
+        self.setValue(self._val)
+        self._update_min_width()
+
+    def value(self) -> int:
+        return self._val
+
+    def setValue(self, val: int) -> None:
+        clamped = max(self._min, min(self._max, int(val)))
+        changed = clamped != self._val
+        self._val = clamped
+        self._refresh_display()
+        if changed:
+            self.valueChanged.emit(clamped)
+
+    def suffix(self) -> str:
+        return self._suffix
+
+    def setSuffix(self, suffix: str) -> None:
+        self._suffix = str(suffix)
+        self._update_min_width()
+        self._refresh_display()
+
+    def specialValueText(self) -> str:
+        return self._special_text
+
+    def setSpecialValueText(self, text: str) -> None:
+        self._special_text = str(text)
+        self._update_min_width()
+        self._refresh_display()
+
+    def _step_down(self) -> None:
+        self.setValue(self._val - self._step)
+
+    def _step_up(self) -> None:
+        self.setValue(self._val + self._step)
+
+    def _format_text(self, val: int) -> str:
+        if self._special_text and val == self._min:
+            return self._special_text
+        return f"{val}{self._suffix}"
+
+    def _update_min_width(self) -> None:
+        fm = QFontMetrics(self._val_lbl.font())
+        candidates = [
+            self._format_text(self._min),
+            self._format_text(self._max),
+            f"{self._max}{self._suffix}",
+        ]
+        if self._special_text:
+            candidates.append(self._special_text)
+        w = max(fm.horizontalAdvance(t) for t in candidates)
+        self._val_lbl.setMinimumWidth(max(44, w + 18))
+
+    def _refresh_icons(self) -> None:
+        # Detect light vs dark from current widget foreground luminance
+        fg = self.palette().color(self.foregroundRole())
+        is_dark = fg.lightness() > 140
+        active_col = "#E2E8F0" if is_dark else "#334155"
+        muted_col = "#475569" if is_dark else "#CBD5E1"
+        self._dec_btn.setIcon(
+            render_ui_icon("minus", 13, active_col if self._dec_btn.isEnabled() else muted_col)
+        )
+        self._inc_btn.setIcon(
+            render_ui_icon("plus", 13, active_col if self._inc_btn.isEnabled() else muted_col)
+        )
+
+    def _refresh_display(self) -> None:
+        self._val_lbl.setText(self._format_text(self._val))
+        self._dec_btn.setEnabled(self._val > self._min)
+        self._inc_btn.setEnabled(self._val < self._max)
+        self._refresh_icons()
+
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() in (QEvent.Type.StyleChange, QEvent.Type.PaletteChange):
+            self._refresh_icons()
+        super().changeEvent(event)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if not self.hasFocus():
             event.ignore()
             return
-        super().wheelEvent(event)
+        delta = event.angleDelta().y()
+        if delta > 0:
+            self._step_up()
+            event.accept()
+        elif delta < 0:
+            self._step_down()
+            event.accept()
+        else:
+            event.ignore()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Right):
+            self._step_up()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Down, Qt.Key.Key_Left):
+            self._step_down()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class NoWheelComboBox(QComboBox):
-    """QComboBox that ignores wheel events when unfocused."""
+    """QComboBox with crisp custom Lucide chevron icon, rounded popup list, and unfocused wheel guard."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        view = QListView(self)
+        view.setSpacing(2)
+        self.setView(view)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         if not self.hasFocus():
             event.ignore()
             return
         super().wheelEvent(event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        fg = self.palette().color(self.foregroundRole())
+        is_dark = fg.lightness() > 140
+        arrow_col = "#94A3B8" if is_dark else "#475569"
+        pm = render_ui_pixmap("chevron_down", 14, arrow_col)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        x = self.width() - 22
+        y = (self.height() - 14) // 2
+        p.drawPixmap(x, y, pm)
+        p.end()
 
 
 class CircularBatteryGauge(QWidget):
@@ -158,7 +338,6 @@ class CircularBatteryGauge(QWidget):
         animate: bool = True,
     ) -> None:
         old_pct = self._target_pct
-        old_status = self._status
         self._status = status
         self._target_pct = percent
 
@@ -181,11 +360,7 @@ class CircularBatteryGauge(QWidget):
         else:
             self._pulse_timer.stop()
             self._pulse_phase = 0.0
-
-        if old_pct != percent or old_status != status or not self._initialized:
-            self.update()
-        else:
-            self.update()
+        self.update()
 
     def _on_anim_value(self, val) -> None:
         self._display_val = float(val)
@@ -431,7 +606,9 @@ class AnimatedToggleSwitch(QCheckBox):
         y0 = (self.height() - h) / 2.0
         track_rect = QRectF(1, y0, w, h)
 
-        off_col = QColor("#334155") if self._is_dark else QColor("#CBD5E1")
+        fg = self.palette().color(self.foregroundRole())
+        is_dark = fg.lightness() > 140
+        off_col = QColor("#334155") if is_dark else QColor("#CBD5E1")
         on_col = QColor("#0EA5E9")
         r = int(off_col.red() + (on_col.red() - off_col.red()) * self._offset)
         g = int(off_col.green() + (on_col.green() - off_col.green()) * self._offset)

@@ -135,12 +135,24 @@ def test_no_wheel_controls_ignore_unfocused_wheel() -> None:
 
     spin = NoWheelSpinBox()
     spin.setRange(0, 100)
+    spin.setSingleStep(5)
+    spin.setSuffix("%")
+    spin.setSpecialValueText("跟随全局 (20%)")
     spin.setValue(25)
+    assert spin._val_lbl.text() == "25%"
     ev2 = _make_wheel_event()
     ev2.setAccepted(True)
     spin.wheelEvent(ev2)
     assert not ev2.isAccepted()
     assert spin.value() == 25
+
+    # Test modern stepper +/- buttons and specialValueText
+    spin._inc_btn.click()
+    assert spin.value() == 30 and spin._val_lbl.text() == "30%"
+    spin.setValue(0)
+    assert spin._val_lbl.text() == "跟随全局 (20%)"
+    assert not spin._dec_btn.isEnabled()
+    assert spin._inc_btn.isEnabled()
 
     combo = NoWheelComboBox()
     combo.addItems(["A", "B", "C"])
@@ -521,7 +533,24 @@ def test_config_persistence_and_floating_pet_behavior(tmp_path: Path) -> None:
     assert pet.current_mood() == PetMood.CHARGING
 
     # Vector UI icons & themes
-    for name in ("refresh", "settings", "tray_hide", "pin", "pet", "save", "undo", "bolt", "dock_edge"):
+    for name in (
+        "refresh",
+        "settings",
+        "tray_hide",
+        "pin",
+        "pet",
+        "save",
+        "undo",
+        "bolt",
+        "dock_edge",
+        "minus",
+        "plus",
+        "chevron_down",
+        "folder",
+        "download",
+        "cpu",
+        "activity",
+    ):
         pm = render_ui_pixmap(name, 16, "#E2E8F0")
         assert not pm.isNull()
         assert not render_ui_icon(name, 16, "#0F172A").isNull()

@@ -1,11 +1,11 @@
-"""Interactive peripheral card with in-place diff updates, vector icons, and zero-flicker progress bar."""
+"""Interactive peripheral card with custom QPainter rounded border, embedded brand pill stripe, and zero-flicker updates."""
 
 from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QAction, QMouseEvent
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QAction, QBrush, QColor, QLinearGradient, QMouseEvent, QPainter, QPaintEvent, QPen
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from src.models import BatteryStatus, ConnectionType, DeviceInfo
+from src.models import BatteryStatus, DeviceInfo
 from src.ui.brand_assets import (
     get_brand_accent,
     get_brand_logo_pixmap,
@@ -29,7 +29,7 @@ from src.ui.widgets_animated import AnimatedProgressBar
 
 
 class DeviceCard(QFrame):
-    """Selectable card representing a mouse, headset, or keyboard with in-place updates."""
+    """Selectable card representing a mouse, headset, or keyboard with custom rounded border painting."""
 
     selected = pyqtSignal(str)
     pin_toggled = pyqtSignal(str, bool)
@@ -58,10 +58,11 @@ class DeviceCard(QFrame):
         self.is_pinned = is_pinned
         self.is_selected = is_selected
         self.theme = theme
+        self._hovered = False
         self._art_cache_key: Optional[tuple] = None
 
-        self.setObjectName("DeviceCard")
-        self.setProperty("selected", "true" if is_selected else "false")
+        self.setObjectName("DeviceCardPaint")
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
@@ -81,21 +82,12 @@ class DeviceCard(QFrame):
             self._play_entrance(entrance_delay_ms)
 
     def _build_ui(self) -> None:
-        outer = QHBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
-
-        self._stripe = QFrame()
-        self._stripe.setFixedWidth(4)
-        outer.addWidget(self._stripe)
-
-        content = QWidget()
-        root = QVBoxLayout(content)
-        root.setContentsMargins(12, 11, 13, 11)
-        root.setSpacing(7)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 12, 14, 12)
+        root.setSpacing(8)
 
         top_row = QHBoxLayout()
-        top_row.setSpacing(11)
+        top_row.setSpacing(12)
 
         self._art_box = QLabel()
         self._art_box.setObjectName("DeviceArtBox")
@@ -104,7 +96,7 @@ class DeviceCard(QFrame):
         top_row.addWidget(self._art_box)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(4)
+        info_col.setSpacing(5)
 
         title_row = QHBoxLayout()
         title_row.setSpacing(6)
@@ -146,7 +138,7 @@ class DeviceCard(QFrame):
         right_col.setSpacing(3)
 
         val_row = QHBoxLayout()
-        val_row.setSpacing(5)
+        val_row.setSpacing(6)
         val_row.setAlignment(Qt.AlignmentFlag.AlignRight)
 
         self._pct_lbl = QLabel("")
@@ -155,7 +147,7 @@ class DeviceCard(QFrame):
         self._pin_btn = QPushButton("")
         self._pin_btn.setObjectName("PinButton")
         self._pin_btn.setCheckable(True)
-        self._pin_btn.setFixedSize(28, 26)
+        self._pin_btn.setFixedSize(28, 28)
         self._pin_btn.setIconSize(QSize(13, 13))
         self._pin_btn.setToolTip("置顶显示到系统托盘图标")
         self._pin_btn.clicked.connect(
@@ -182,7 +174,75 @@ class DeviceCard(QFrame):
         self._bar = AnimatedProgressBar(height=5)
         root.addWidget(self._bar)
 
-        outer.addWidget(content, stretch=1)
+    def paintEvent(self, _event: QPaintEvent) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        is_dark = self.theme != "light"
+        card_rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+        radius = 14.0
+
+        if is_dark:
+            if self.is_selected:
+                bg_grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
+                bg_grad.setColorAt(0.0, QColor("#1E2E4A"))
+                bg_grad.setColorAt(1.0, QColor("#18253C"))
+                border_col = QColor("#38BDF8")
+                border_w = 1.6
+            elif self._hovered:
+                bg_grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
+                bg_grad.setColorAt(0.0, QColor("#1B2840"))
+                bg_grad.setColorAt(1.0, QColor("#162033"))
+                border_col = QColor("#38BDF8")
+                border_w = 1.2
+            else:
+                bg_grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
+                bg_grad.setColorAt(0.0, QColor("#172236"))
+                bg_grad.setColorAt(1.0, QColor("#141E30"))
+                border_col = QColor("#253349")
+                border_w = 1.0
+        else:
+            if self.is_selected:
+                bg_grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
+                bg_grad.setColorAt(0.0, QColor("#F0F9FF"))
+                bg_grad.setColorAt(1.0, QColor("#FFFFFF"))
+                border_col = QColor("#0284C7")
+                border_w = 1.6
+            elif self._hovered:
+                bg_grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
+                bg_grad.setColorAt(0.0, QColor("#FAFCFF"))
+                bg_grad.setColorAt(1.0, QColor("#F8FAFC"))
+                border_col = QColor("#0EA5E9")
+                border_w = 1.2
+            else:
+                bg_grad = QLinearGradient(card_rect.topLeft(), card_rect.bottomLeft())
+                bg_grad.setColorAt(0.0, QColor("#FFFFFF"))
+                bg_grad.setColorAt(1.0, QColor("#FCFDFE"))
+                border_col = QColor("#E2E8F0")
+                border_w = 1.0
+
+        p.setBrush(QBrush(bg_grad))
+        p.setPen(QPen(border_col, border_w))
+        p.drawRoundedRect(card_rect, radius, radius)
+
+        # Embedded rounded brand accent stripe strictly inside the card boundary
+        brand_accent = get_brand_accent(self.device.brand)
+        stripe_h = max(16.0, card_rect.height() - 24.0)
+        stripe_rect = QRectF(card_rect.left() + 6.5, card_rect.top() + 12.0, 3.6, stripe_h)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(brand_accent))
+        p.drawRoundedRect(stripe_rect, 1.8, 1.8)
+        p.end()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
 
     def update_device(
         self,
@@ -205,12 +265,7 @@ class DeviceCard(QFrame):
         is_dark = theme != "light"
         pal = get_palette(theme)
         accent = battery_color(device.battery_percent, device.status)
-        brand_accent = get_brand_accent(device.brand)
         conn_col = connection_color(device.connection)
-
-        self._stripe.setStyleSheet(
-            f"background-color: {brand_accent.name()}; border-top-left-radius: 14px; border-bottom-left-radius: 14px;"
-        )
 
         art_key = (device.brand, device.category.value, custom_icon_path, is_dark)
         if self._art_cache_key != art_key:
@@ -225,9 +280,15 @@ class DeviceCard(QFrame):
         self._name_lbl.setText(display_name)
         self._brand_lbl.setText(device.brand)
 
+        # Tinted translucent connection pill badge
+        pill_bg = QColor(conn_col.red(), conn_col.green(), conn_col.blue(), 34 if is_dark else 26)
+        pill_bd = QColor(conn_col.red(), conn_col.green(), conn_col.blue(), 110 if is_dark else 90)
+        pill_fg = conn_col.lighter(135).name() if is_dark else conn_col.darker(115).name()
         self._conn_badge.setText(device.connection.label)
         self._conn_badge.setStyleSheet(
-            f"background-color: {conn_col.name()}; color: #FFFFFF; "
+            f"background-color: rgba({pill_bg.red()}, {pill_bg.green()}, {pill_bg.blue()}, {pill_bg.alpha()}); "
+            f"color: {pill_fg}; "
+            f"border: 1px solid rgba({pill_bd.red()}, {pill_bd.green()}, {pill_bd.blue()}, {pill_bd.alpha()}); "
             "border-radius: 6px; padding: 1px 7px; font-size: 10.5px; font-weight: 600;"
         )
         self._cat_badge.setText(device.category.label)
@@ -275,7 +336,8 @@ class DeviceCard(QFrame):
             f"font-size: 10.5px; color: {accent.name()}; font-weight: 600;"
         )
 
-        self.set_selected_state(is_selected)
+        self.is_selected = is_selected
+        self.update()
 
     def _play_entrance(self, delay_ms: int) -> None:
         eff = QGraphicsOpacityEffect(self)
@@ -293,12 +355,9 @@ class DeviceCard(QFrame):
             anim.start()
 
     def set_selected_state(self, is_selected: bool) -> None:
-        if self.is_selected == is_selected and self.property("selected") == ("true" if is_selected else "false"):
+        if self.is_selected == is_selected:
             return
         self.is_selected = is_selected
-        self.setProperty("selected", "true" if is_selected else "false")
-        self.style().unpolish(self)
-        self.style().polish(self)
         self.update()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:

@@ -50,6 +50,7 @@ def _run_pyinstaller(ico_path: Path) -> Path:
         f"--add-data={ROOT / 'assets'};assets",
         "--collect-all=winrt",
         "--hidden-import=PyQt6.QtNetwork",
+        "--hidden-import=PyQt6.QtSvg",
         "--hidden-import=pycaw",
         "--hidden-import=pycaw.pycaw",
         "--hidden-import=comtypes",

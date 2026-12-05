@@ -407,7 +407,6 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName("PeripheralBatteryMonitor")
-    app.setApplicationDisplayName("外设电量监控")
     app.setWindowIcon(create_app_icon())
     app.setQuitOnLastWindowClosed(False)
 
