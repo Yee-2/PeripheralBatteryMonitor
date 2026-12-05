@@ -142,7 +142,8 @@ class TrayController(QObject):
         refresh_act.triggered.connect(self.refresh_requested.emit)
         self._menu.addAction(refresh_act)
 
-        pet_act = QAction(render_ui_icon("pet", 14, ic), "显示桌面宠物悬浮窗", self._menu)
+        pet_label = "关闭桌宠" if self._config.floating_pet_enabled else "开启桌宠"
+        pet_act = QAction(render_ui_icon("pet", 14, ic), pet_label, self._menu)
         pet_act.setCheckable(True)
         pet_act.setChecked(self._config.floating_pet_enabled)
         pet_act.triggered.connect(self.floating_pet_toggled.emit)

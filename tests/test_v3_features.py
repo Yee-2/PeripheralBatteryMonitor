@@ -430,6 +430,48 @@ def test_extended_vendor_packet_builders_and_parsers() -> None:
     assert build_asus_rog_commit()[:3] == bytes([0x00, 0x50, 0x55])
 
 
+def test_disabled_pet_stays_hidden_after_device_updates() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=False))
+    pet.update_devices(
+        [
+            DeviceInfo(
+                device_id="wireless:mouse",
+                name="Wireless Mouse",
+                brand="Generic",
+                category=DeviceCategory.MOUSE,
+                connection=ConnectionType.WIRELESS_24G,
+                battery_percent=72,
+                status=BatteryStatus.DISCHARGING,
+            )
+        ]
+    )
+    app.processEvents()
+
+    assert not pet.isVisible()
+    assert not pet._popup.isVisible()
+    assert not pet._anim_timer.isActive()
+    pet.close()
+
+
+def test_legacy_sidebar_setting_is_ignored(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "legacy-config.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "floating_pet_enabled": False,
+                "floating_sidebar_enabled": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    cfg = load_config(cfg_path)
+
+    assert cfg.floating_pet_enabled is False
+    assert getattr(cfg, "floating_sidebar_enabled", False) is False
+
+
 def test_config_persistence_and_floating_pet_behavior(tmp_path: Path) -> None:
     _ensure_qapp()
 

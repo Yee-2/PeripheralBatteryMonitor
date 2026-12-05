@@ -54,7 +54,6 @@ class AppConfig:
     floating_pet_keep_expanded: bool = False
     floating_pet_opacity: float = 0.95
     floating_pet_scale: float = 1.0
-    floating_sidebar_enabled: bool = True
     saved_param_cache: dict[str, dict[str, object]] = field(default_factory=dict)
 
     def sanitize(self) -> "AppConfig":
@@ -80,7 +79,6 @@ class AppConfig:
         self.floating_pet_lock_pos = bool(self.floating_pet_lock_pos)
         self.floating_pet_auto_peek = bool(self.floating_pet_auto_peek)
         self.floating_pet_keep_expanded = bool(self.floating_pet_keep_expanded)
-        self.floating_sidebar_enabled = bool(self.floating_sidebar_enabled)
         try:
             op = float(self.floating_pet_opacity)
         except (TypeError, ValueError):

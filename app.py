@@ -290,7 +290,7 @@ class AppController(QObject):
         self.config.floating_pet_enabled = bool(enabled)
         self._apply_config(self.config)
         self.window.show_toast(
-            "已开启桌面宠物悬浮窗" if enabled else "已隐藏桌面宠物悬浮窗",
+            "已开启桌宠" if enabled else "已关闭桌宠",
             ok=True,
         )
 

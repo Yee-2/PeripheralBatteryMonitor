@@ -130,7 +130,7 @@ class MainWindow(QMainWindow):
         self._pet_btn.setCheckable(True)
         self._pet_btn.setChecked(self._config.floating_pet_enabled)
         self._pet_btn.setIconSize(QSize(15, 15))
-        self._pet_btn.setToolTip("开启/关闭桌面宠物电量悬浮窗")
+        self._pet_btn.setToolTip("开启/关闭桌宠；关闭后不显示任何桌面悬浮内容")
         self._pet_btn.clicked.connect(self.floating_pet_toggled.emit)
         top_layout.addWidget(self._pet_btn)
 
