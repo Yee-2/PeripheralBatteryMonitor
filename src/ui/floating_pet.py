@@ -470,6 +470,8 @@ class FloatingPetWidget(QWidget):
 
     BASE_WIDTH = 96
     BASE_HEIGHT = 114
+    IDLE_ANIMATION_INTERVAL_MS = 66
+    ACTIVE_ANIMATION_INTERVAL_MS = 33
 
     def __init__(self, config: AppConfig, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -505,7 +507,7 @@ class FloatingPetWidget(QWidget):
         self._popup.mouse_left.connect(self._on_hover_area_leave)
 
         self._anim_timer = QTimer(self)
-        self._anim_timer.setInterval(33)  # ~30fps
+        self._anim_timer.setInterval(self.IDLE_ANIMATION_INTERVAL_MS)  # ~15fps while idle
         self._anim_timer.timeout.connect(self._tick_animation)
 
         self._hover_open_timer = QTimer(self)
@@ -595,6 +597,7 @@ class FloatingPetWidget(QWidget):
     def update_config(self, config: AppConfig) -> None:
         old_enabled = self._config.floating_pet_enabled
         old_mode = self._config.floating_pet_mode
+        old_auto_peek = self._config.floating_pet_auto_peek
         old_keep = self._config.floating_pet_keep_expanded
         old_scale = self._config.floating_pet_scale
         self._config = clone_config(config)
@@ -607,8 +610,22 @@ class FloatingPetWidget(QWidget):
         if old_mode != self._config.floating_pet_mode:
             if self._config.floating_pet_enabled and self._config.floating_pet_mode == "edge_dock":
                 self._snap_to_nearest_edge(animate=True)
+            elif self._peek_hidden:
+                self._exit_peek()
         elif not self._config.floating_pet_auto_peek and self._peek_hidden:
             self._exit_peek()
+
+        peek_enabled = (
+            self._config.floating_pet_enabled
+            and self._config.floating_pet_auto_peek
+            and self._config.floating_pet_mode == "edge_dock"
+            and not self._hovered
+        )
+        if peek_enabled:
+            if old_auto_peek != self._config.floating_pet_auto_peek or not self._peek_timer.isActive():
+                self._peek_timer.start()
+        else:
+            self._peek_timer.stop()
 
         if old_keep != self._config.floating_pet_keep_expanded:
             if self._config.floating_pet_enabled and self._config.floating_pet_keep_expanded and self.isVisible():
@@ -627,6 +644,7 @@ class FloatingPetWidget(QWidget):
             self._restore_position()
             self._popup.update_devices(self._devices)
             self.setCursor(Qt.CursorShape.ArrowCursor)
+            self._update_animation_interval()
             self.show()
             self.raise_()
             if not self._anim_timer.isActive():
@@ -644,6 +662,7 @@ class FloatingPetWidget(QWidget):
             self._hovered = False
             self._dragging = False
             self._drag_moved = False
+            self._update_animation_interval()
             self.setCursor(Qt.CursorShape.ArrowCursor)
             self.hide()
 
@@ -731,9 +750,22 @@ class FloatingPetWidget(QWidget):
                 self._blink_countdown = 110
         self.update()
 
+    def _update_animation_interval(self) -> None:
+        interval = (
+            self.ACTIVE_ANIMATION_INTERVAL_MS
+            if self._hovered or self._dragging
+            else self.IDLE_ANIMATION_INTERVAL_MS
+        )
+        if self._anim_timer.interval() != interval:
+            self._anim_timer.setInterval(interval)
+
     def showEvent(self, event) -> None:
-        if self._config.floating_pet_enabled and not self._anim_timer.isActive():
-            self._anim_timer.start()
+        if self._config.floating_pet_enabled:
+            self._update_animation_interval()
+            if not self._anim_timer.isActive():
+                self._anim_timer.start()
+        else:
+            self._anim_timer.stop()
         if (
             self._config.floating_pet_enabled
             and self._config.floating_pet_auto_peek
@@ -742,7 +774,7 @@ class FloatingPetWidget(QWidget):
         ):
             self._peek_timer.start()
         else:
-            self._anim_timer.stop()
+            self._peek_timer.stop()
         super().showEvent(event)
 
     def hideEvent(self, event) -> None:
@@ -768,6 +800,7 @@ class FloatingPetWidget(QWidget):
 
     def enterEvent(self, event) -> None:
         self._hovered = True
+        self._update_animation_interval()
         self._hover_close_timer.stop()
         self._peek_timer.stop()
         if self._peek_hidden:
@@ -779,16 +812,19 @@ class FloatingPetWidget(QWidget):
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
+        self._update_animation_interval()
         self._hover_open_timer.stop()
         if not self._config.floating_pet_keep_expanded:
             self._hover_close_timer.start()
         if self._config.floating_pet_auto_peek and self._config.floating_pet_mode == "edge_dock" and not self._dragging:
             self._peek_timer.start()
+        else:
+            self._peek_timer.stop()
         self.update()
         super().leaveEvent(event)
 
     def _show_popup(self) -> None:
-        if not self.isVisible() or self._dragging:
+        if not self._config.floating_pet_enabled or not self.isVisible() or self._dragging:
             return
         self._popup.update_devices(self._devices)
         self._reposition_popup_if_visible(force=True)
@@ -866,6 +902,7 @@ class FloatingPetWidget(QWidget):
             self._drag_moved = False
             if not self._config.floating_pet_lock_pos:
                 self._dragging = True
+                self._update_animation_interval()
                 self._pos_anim.stop()
                 self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
                 self.update()
@@ -890,6 +927,7 @@ class FloatingPetWidget(QWidget):
         if event.button() == Qt.MouseButton.LeftButton:
             was_dragging = self._dragging
             self._dragging = False
+            self._update_animation_interval()
             if was_dragging and self._drag_moved:
                 if self._config.floating_pet_mode == "edge_dock":
                     self._snap_to_nearest_edge(animate=True)
@@ -912,6 +950,7 @@ class FloatingPetWidget(QWidget):
     def _toggle_dock_mode(self) -> None:
         if self._config.floating_pet_mode == "edge_dock":
             self._config.floating_pet_mode = "fixed"
+            self._peek_timer.stop()
             self._peek_hidden = False
             clamped = clamp_rect_to_screen(self.frameGeometry(), self._current_avail_rect())
             self._config.floating_pet_x = clamped.x()
@@ -923,6 +962,8 @@ class FloatingPetWidget(QWidget):
             self._config.floating_pet_mode = "edge_dock"
             self._popup.update_config(self._config)
             self._snap_to_nearest_edge(animate=True)
+            if self._config.floating_pet_auto_peek and not self._hovered:
+                self._peek_timer.start()
 
     def _set_keep_expanded(self, keep: bool) -> None:
         self._config.floating_pet_keep_expanded = bool(keep)
@@ -939,8 +980,12 @@ class FloatingPetWidget(QWidget):
 
     def _set_auto_peek(self, enabled: bool) -> None:
         self._config.floating_pet_auto_peek = bool(enabled)
-        if not enabled and self._peek_hidden:
-            self._exit_peek()
+        if enabled and self._config.floating_pet_mode == "edge_dock" and not self._hovered:
+            self._peek_timer.start()
+        else:
+            self._peek_timer.stop()
+            if not enabled and self._peek_hidden:
+                self._exit_peek()
         self.config_changed.emit(self._config)
 
     def _set_opacity(self, val: float) -> None:

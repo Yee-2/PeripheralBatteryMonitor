@@ -472,6 +472,108 @@ def test_legacy_sidebar_setting_is_ignored(tmp_path: Path) -> None:
     assert getattr(cfg, "floating_sidebar_enabled", False) is False
 
 
+def test_pet_animation_remains_active_when_auto_peek_is_disabled() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(
+        AppConfig(floating_pet_enabled=True, floating_pet_auto_peek=False)
+    )
+    pet.show()
+    app.processEvents()
+    active = pet._anim_timer.isActive()
+    idle_interval = pet._anim_timer.interval()
+    pet.close()
+
+    assert active
+    assert idle_interval == 66
+
+
+def test_auto_peek_timer_starts_when_enabled_at_runtime() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(
+        AppConfig(floating_pet_enabled=True, floating_pet_auto_peek=False)
+    )
+    pet.show()
+    app.processEvents()
+    cfg = clone_config(pet._config)
+    cfg.floating_pet_auto_peek = True
+    pet.update_config(cfg)
+    timer_active = pet._peek_timer.isActive()
+    pet.close()
+
+    assert timer_active
+
+
+def test_switching_to_fixed_mode_exits_peek() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(
+        AppConfig(
+            floating_pet_enabled=True,
+            floating_pet_auto_peek=True,
+            floating_pet_mode="edge_dock",
+        )
+    )
+    pet.show()
+    app.processEvents()
+    pet._peek_timer.stop()
+    pet._peek_hidden = True
+    cfg = clone_config(pet._config)
+    cfg.floating_pet_mode = "fixed"
+    pet.update_config(cfg)
+    still_peeking = pet._peek_hidden
+    pet.close()
+
+    assert not still_peeking
+
+
+def test_hidden_pet_stops_animation_and_related_timers() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=True))
+    pet.update_devices(
+        [
+            DeviceInfo(
+                device_id="wireless:headset",
+                name="Wireless Headset",
+                brand="Generic",
+                category=DeviceCategory.HEADSET,
+                connection=ConnectionType.BLUETOOTH,
+                battery_percent=68,
+                status=BatteryStatus.CHARGING,
+            )
+        ]
+    )
+    pet.show()
+    app.processEvents()
+    pet._show_popup()
+    app.processEvents()
+    row = pet._popup._rows["wireless:headset"]
+    assert row._bar._shimmer_timer.isActive()
+
+    for timer in (
+        pet._anim_timer,
+        pet._hover_open_timer,
+        pet._hover_close_timer,
+        pet._peek_timer,
+    ):
+        timer.start(1000)
+    pet.set_enabled(False)
+    all_stopped = all(
+        not timer.isActive()
+        for timer in (
+            pet._anim_timer,
+            pet._hover_open_timer,
+            pet._hover_close_timer,
+            pet._peek_timer,
+        )
+    )
+    shimmer_stopped = not row._bar._shimmer_timer.isActive()
+    popup_hidden = not pet._popup.isVisible()
+    pet.close()
+
+    assert all_stopped
+    assert shimmer_stopped
+    assert popup_hidden
+
+
 def test_config_persistence_and_floating_pet_behavior(tmp_path: Path) -> None:
     _ensure_qapp()
 
