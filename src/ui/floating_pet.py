@@ -372,7 +372,10 @@ class PetDevicePopup(QWidget):
     def update_config(self, config: AppConfig) -> None:
         self._config = config
         self._apply_theme()
-        self.update_devices(self._devices)
+        if self._config.floating_pet_enabled:
+            self.update_devices(self._devices)
+        else:
+            self.clear_devices()
 
     def update_devices(self, devices: list[DeviceInfo]) -> None:
         self._devices = list(devices)
@@ -428,7 +431,7 @@ class PetDevicePopup(QWidget):
         self._adjust_popup_height(len(devices))
 
     def clear_devices(self) -> None:
-        """Release hidden popup rows while the compact sidebar is active."""
+        """Release popup rows while the desktop pet is disabled."""
         self._devices.clear()
         self._title_lbl.setText("外设电量")
         for row in self._rows.values():
@@ -843,6 +846,13 @@ class FloatingPetWidget(QWidget):
             return
         if not self._hovered and not self._popup.underMouse():
             self._popup.hide()
+            if (
+                self._config.floating_pet_enabled
+                and self._config.floating_pet_auto_peek
+                and self._config.floating_pet_mode == "edge_dock"
+                and not self._dragging
+            ):
+                self._peek_timer.start()
 
     def _enter_peek(self) -> None:
         if (

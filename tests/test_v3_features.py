@@ -9,7 +9,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, QPointF, QRect, Qt
+from PyQt6.QtCore import QPoint, QPointF, QRect, QSize, Qt
 from PyQt6.QtGui import QWheelEvent
 from PyQt6.QtWidgets import QApplication, QPushButton
 
@@ -454,6 +454,31 @@ def test_disabled_pet_stays_hidden_after_device_updates() -> None:
     pet.close()
 
 
+def test_disabled_pet_config_refresh_keeps_popup_rows_cleared() -> None:
+    _ensure_qapp()
+    pet = FloatingPetWidget(AppConfig(floating_pet_enabled=False))
+    pet.update_devices(
+        [
+            DeviceInfo(
+                device_id="wireless:mouse",
+                name="Wireless Mouse",
+                brand="Generic",
+                category=DeviceCategory.MOUSE,
+                connection=ConnectionType.WIRELESS_24G,
+                battery_percent=72,
+                status=BatteryStatus.DISCHARGING,
+            )
+        ]
+    )
+
+    pet.update_config(AppConfig(floating_pet_enabled=False, theme="light"))
+
+    assert pet._popup.row_count() == 0
+    assert pet._popup._empty_lbl is None
+    assert not pet._popup.isVisible()
+    pet.close()
+
+
 def test_legacy_sidebar_setting_is_ignored(tmp_path: Path) -> None:
     cfg_path = tmp_path / "legacy-config.json"
     cfg_path.write_text(
@@ -501,6 +526,34 @@ def test_auto_peek_timer_starts_when_enabled_at_runtime() -> None:
     pet.close()
 
     assert timer_active
+
+
+def test_auto_peek_restarts_after_popup_closes_after_timeout() -> None:
+    app = _ensure_qapp()
+    pet = FloatingPetWidget(
+        AppConfig(
+            floating_pet_enabled=True,
+            floating_pet_auto_peek=True,
+            floating_pet_mode="edge_dock",
+        )
+    )
+    pet.show()
+    app.processEvents()
+    pet._show_popup()
+    app.processEvents()
+    assert pet._popup.isVisible()
+
+    # Simulate the one-shot timer expiring while the device popup is still open.
+    pet._peek_timer.stop()
+    pet._enter_peek()
+    assert not pet._peek_hidden
+
+    pet._maybe_hide_popup()
+    app.processEvents()
+
+    assert not pet._popup.isVisible()
+    assert pet._peek_timer.isActive()
+    pet.close()
 
 
 def test_switching_to_fixed_mode_exits_peek() -> None:
@@ -572,6 +625,33 @@ def test_hidden_pet_stops_animation_and_related_timers() -> None:
     assert all_stopped
     assert shimmer_stopped
     assert popup_hidden
+
+
+def test_action_button_states_exist_in_both_themes() -> None:
+    for theme in ("dark", "light"):
+        stylesheet = get_stylesheet(theme)
+        assert "QPushButton:focus {" in stylesheet
+        assert 'QPushButton[btnRole="secondary"]:focus {' in stylesheet
+        assert 'QPushButton[btnRole="icon"]:focus {' in stylesheet
+        assert "QPushButton:pressed {" in stylesheet
+        assert "QPushButton:disabled {" in stylesheet
+
+
+def test_toolbar_and_settings_action_icons_are_16px() -> None:
+    app = _ensure_qapp()
+    window = MainWindow(AppConfig())
+    dialog = SettingsDialog(AppConfig(), parent=window)
+    save_button = dialog.findChild(QPushButton, "PrimaryButton")
+
+    assert window._pet_btn.iconSize() == QSize(16, 16)
+    assert window._refresh_btn.iconSize() == QSize(16, 16)
+    assert window._control_panel._reload_btn.iconSize() == QSize(16, 16)
+    assert dialog._tabs.iconSize() == QSize(16, 16)
+    assert save_button is not None
+    assert save_button.iconSize() == QSize(16, 16)
+
+    dialog.close()
+    window.close()
 
 
 def test_config_persistence_and_floating_pet_behavior(tmp_path: Path) -> None:

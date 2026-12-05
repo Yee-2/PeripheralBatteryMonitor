@@ -119,23 +119,23 @@ class DeviceControlPanel(QWidget):
         action_row.setSpacing(6)
         self._reload_btn = QPushButton("读取参数")
         self._reload_btn.setProperty("btnRole", "secondary")
-        self._reload_btn.setIconSize(QSize(14, 14))
+        self._reload_btn.setIconSize(QSize(16, 16))
         self._reload_btn.clicked.connect(self._on_reload_clicked)
 
         self._rename_btn = QPushButton("重命名")
         self._rename_btn.setProperty("btnRole", "secondary")
-        self._rename_btn.setIconSize(QSize(14, 14))
+        self._rename_btn.setIconSize(QSize(16, 16))
         self._rename_btn.clicked.connect(self._on_rename_clicked)
 
         self._icon_btn = QPushButton("更换图标")
         self._icon_btn.setProperty("btnRole", "secondary")
-        self._icon_btn.setIconSize(QSize(14, 14))
+        self._icon_btn.setIconSize(QSize(16, 16))
         self._icon_btn.clicked.connect(self._on_change_icon_clicked)
 
         self._pin_btn = QPushButton("置顶托盘")
         self._pin_btn.setObjectName("PinButton")
         self._pin_btn.setCheckable(True)
-        self._pin_btn.setIconSize(QSize(14, 14))
+        self._pin_btn.setIconSize(QSize(16, 16))
         self._pin_btn.clicked.connect(self._on_pin_clicked)
 
         action_row.addWidget(self._reload_btn)
@@ -176,13 +176,13 @@ class DeviceControlPanel(QWidget):
 
         self._discard_btn = QPushButton("撤销更改")
         self._discard_btn.setProperty("btnRole", "secondary")
-        self._discard_btn.setIconSize(QSize(14, 14))
+        self._discard_btn.setIconSize(QSize(16, 16))
         self._discard_btn.clicked.connect(self.discard_changes)
         fl.addWidget(self._discard_btn)
 
         self._save_btn = QPushButton("保存并应用")
         self._save_btn.setObjectName("PrimaryButton")
-        self._save_btn.setIconSize(QSize(14, 14))
+        self._save_btn.setIconSize(QSize(16, 16))
         self._save_btn.clicked.connect(self.save_changes)
         fl.addWidget(self._save_btn)
 
@@ -194,14 +194,14 @@ class DeviceControlPanel(QWidget):
         pal = get_palette(self._config.theme)
         ic_sec = pal["text_secondary"]
         ic_muted = pal["text_muted"]
-        self._reload_btn.setIcon(render_ui_icon("refresh", 14, ic_sec))
-        self._rename_btn.setIcon(render_ui_icon("rename", 14, ic_sec))
-        self._icon_btn.setIcon(render_ui_icon("image", 14, ic_sec))
+        self._reload_btn.setIcon(render_ui_icon("refresh", 16, ic_sec))
+        self._rename_btn.setIcon(render_ui_icon("rename", 16, ic_sec))
+        self._icon_btn.setIcon(render_ui_icon("image", 16, ic_sec))
         self._discard_btn.setIcon(
-            render_ui_icon("undo", 14, ic_sec if self._discard_btn.isEnabled() else ic_muted)
+            render_ui_icon("undo", 16, ic_sec if self._discard_btn.isEnabled() else ic_muted)
         )
         self._save_btn.setIcon(
-            render_ui_icon("save", 14, "#FFFFFF" if self._save_btn.isEnabled() else ic_muted)
+            render_ui_icon("save", 16, "#FFFFFF" if self._save_btn.isEnabled() else ic_muted)
         )
 
     def update_config(self, config: AppConfig) -> None:
@@ -375,7 +375,7 @@ class DeviceControlPanel(QWidget):
         self._pin_btn.setChecked(is_pinned)
         self._pin_btn.setText("已置顶" if is_pinned else "置顶托盘")
         pin_col = pal["accent"] if is_pinned else pal["text_secondary"]
-        self._pin_btn.setIcon(render_ui_icon("pin_filled" if is_pinned else "pin", 14, pin_col))
+        self._pin_btn.setIcon(render_ui_icon("pin_filled" if is_pinned else "pin", 16, pin_col))
         self._pin_btn.blockSignals(False)
 
     def _clear_body(self) -> None:
@@ -701,8 +701,8 @@ class DeviceControlPanel(QWidget):
         icon_lbl.setProperty("role", "paramLabel")
         pick_btn = QPushButton("选择本地图片...")
         pick_btn.setProperty("btnRole", "secondary")
-        pick_btn.setIcon(render_ui_icon("folder", 14, ic_sec))
-        pick_btn.setIconSize(QSize(14, 14))
+        pick_btn.setIcon(render_ui_icon("folder", 16, ic_sec))
+        pick_btn.setIconSize(QSize(16, 16))
         pick_btn.clicked.connect(lambda: self.change_icon_requested.emit(dev.device_id))
         icon_row.addWidget(icon_lbl)
         icon_row.addStretch()
@@ -710,8 +710,8 @@ class DeviceControlPanel(QWidget):
         if dev.device_id in self._config.custom_icons:
             rst_btn = QPushButton("恢复默认")
             rst_btn.setProperty("btnRole", "secondary")
-            rst_btn.setIcon(render_ui_icon("undo", 14, ic_sec))
-            rst_btn.setIconSize(QSize(14, 14))
+            rst_btn.setIcon(render_ui_icon("undo", 16, ic_sec))
+            rst_btn.setIconSize(QSize(16, 16))
             rst_btn.clicked.connect(lambda: self.reset_icon_requested.emit(dev.device_id))
             icon_row.addWidget(rst_btn)
         sl.addLayout(icon_row)

@@ -129,7 +129,7 @@ class MainWindow(QMainWindow):
         self._pet_btn.setProperty("btnRole", "ghost")
         self._pet_btn.setCheckable(True)
         self._pet_btn.setChecked(self._config.floating_pet_enabled)
-        self._pet_btn.setIconSize(QSize(15, 15))
+        self._pet_btn.setIconSize(QSize(16, 16))
         self._pet_btn.setToolTip("开启/关闭桌宠；关闭后不显示任何桌面悬浮内容")
         self._pet_btn.clicked.connect(self.floating_pet_toggled.emit)
         top_layout.addWidget(self._pet_btn)
@@ -147,13 +147,13 @@ class MainWindow(QMainWindow):
         self._refresh_btn = QPushButton("立即刷新")
         self._refresh_btn.setObjectName("PrimaryButton")
         self._refresh_btn.setMinimumWidth(96)
-        self._refresh_btn.setIconSize(QSize(15, 15))
+        self._refresh_btn.setIconSize(QSize(16, 16))
         self._refresh_btn.clicked.connect(self.refresh_requested.emit)
         top_layout.addWidget(self._refresh_btn)
 
         self._settings_btn = QPushButton("设置")
         self._settings_btn.setProperty("btnRole", "secondary")
-        self._settings_btn.setIconSize(QSize(15, 15))
+        self._settings_btn.setIconSize(QSize(16, 16))
         self._settings_btn.setToolTip("设置与设备诊断")
         self._settings_btn.clicked.connect(self.settings_requested.emit)
         top_layout.addWidget(self._settings_btn)
@@ -206,7 +206,7 @@ class MainWindow(QMainWindow):
             btn.setProperty("filterTab", True)
             btn.setCheckable(True)
             btn.setChecked(cat is None)
-            btn.setIconSize(QSize(13, 13))
+            btn.setIconSize(QSize(14, 14))
             btn.clicked.connect(lambda _chk, c=cat: self._set_filter(c))
             filter_row.addWidget(btn)
             self._filter_buttons[cat] = btn
@@ -247,12 +247,12 @@ class MainWindow(QMainWindow):
         pal = get_palette(self._config.theme)
         ic_sec = pal["text_secondary"]
         pet_col = pal["accent"] if self._config.floating_pet_enabled else ic_sec
-        self._pet_btn.setIcon(render_ui_icon("pet", 15, pet_col))
+        self._pet_btn.setIcon(render_ui_icon("pet", 16, pet_col))
 
         theme_icon = "theme_light" if self._config.theme == "dark" else "theme_dark"
         self._theme_btn.setIcon(render_ui_icon(theme_icon, 16, ic_sec))
-        self._refresh_btn.setIcon(render_ui_icon("refresh", 15, "#FFFFFF"))
-        self._settings_btn.setIcon(render_ui_icon("settings", 15, ic_sec))
+        self._refresh_btn.setIcon(render_ui_icon("refresh", 16, "#FFFFFF"))
+        self._settings_btn.setIcon(render_ui_icon("settings", 16, ic_sec))
         self._hide_btn.setIcon(render_ui_icon("tray_hide", 16, ic_sec))
 
         for cat, btn in self._filter_buttons.items():
@@ -260,7 +260,7 @@ class MainWindow(QMainWindow):
                 ic_col = "#FFFFFF" if self._config.theme == "dark" else pal["accent"]
             else:
                 ic_col = pal["text_muted"]
-            btn.setIcon(render_ui_icon(self._filter_icon_names[cat], 13, ic_col))
+            btn.setIcon(render_ui_icon(self._filter_icon_names[cat], 14, ic_col))
 
     def _set_filter(self, category: Optional[DeviceCategory]) -> None:
         self._active_filter = category

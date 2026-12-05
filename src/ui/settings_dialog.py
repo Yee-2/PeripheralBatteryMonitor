@@ -92,7 +92,7 @@ class SettingsDialog(QDialog):
         is_dark = self._config.theme != "light"
 
         self._tabs = QTabWidget()
-        self._tabs.setIconSize(QSize(14, 14))
+        self._tabs.setIconSize(QSize(16, 16))
         root.addWidget(self._tabs, stretch=1)
 
         # Tab 1: General settings (card list)
@@ -206,7 +206,7 @@ class SettingsDialog(QDialog):
 
         gl.addStretch()
         gen_scroll.setWidget(gen_host)
-        self._tabs.addTab(gen_scroll, render_ui_icon("settings", 14, ic_sec), "常规设置")
+        self._tabs.addTab(gen_scroll, render_ui_icon("settings", 16, ic_sec), "常规设置")
 
         # Tab 2: Desktop Pet Floating Widget (card list)
         pet_scroll = QScrollArea()
@@ -222,7 +222,7 @@ class SettingsDialog(QDialog):
         self._pet_enabled_chk.setCheckedNoAnim(self._config.floating_pet_enabled)
         pl.addWidget(
             _make_setting_card(
-                "启用桌面宠物",
+                "开启/关闭桌宠",
                 "关闭后桌面不再显示宠物、设备弹窗或浮动电量条；后台监控与系统托盘照常运行",
                 self._pet_enabled_chk,
             )
@@ -323,7 +323,7 @@ class SettingsDialog(QDialog):
 
         pl.addStretch()
         pet_scroll.setWidget(pet_host)
-        self._tabs.addTab(pet_scroll, render_ui_icon("pet", 14, ic_sec), "桌面宠物")
+        self._tabs.addTab(pet_scroll, render_ui_icon("pet", 16, ic_sec), "桌面宠物")
 
         # Tab 3: Supported brands & protocols
         brand_tab = QWidget()
@@ -353,7 +353,7 @@ class SettingsDialog(QDialog):
             table.setItem(row_idx, 1, QTableWidgetItem(item["protocols"]))
 
         bl.addWidget(table)
-        self._tabs.addTab(brand_tab, render_ui_icon("cpu", 14, ic_sec), "支持品牌")
+        self._tabs.addTab(brand_tab, render_ui_icon("cpu", 16, ic_sec), "支持品牌")
 
         # Tab 4: Diagnostics
         self._diag_tab = QWidget()
@@ -368,15 +368,15 @@ class SettingsDialog(QDialog):
 
         refresh_diag_btn = QPushButton("刷新诊断")
         refresh_diag_btn.setProperty("btnRole", "secondary")
-        refresh_diag_btn.setIcon(render_ui_icon("refresh", 14, ic_sec))
-        refresh_diag_btn.setIconSize(QSize(14, 14))
+        refresh_diag_btn.setIcon(render_ui_icon("refresh", 16, ic_sec))
+        refresh_diag_btn.setIconSize(QSize(16, 16))
         refresh_diag_btn.clicked.connect(self.diagnostics_requested.emit)
         diag_bar.addWidget(refresh_diag_btn)
 
         export_diag_btn = QPushButton("导出 JSON")
         export_diag_btn.setProperty("btnRole", "secondary")
-        export_diag_btn.setIcon(render_ui_icon("download", 14, ic_sec))
-        export_diag_btn.setIconSize(QSize(14, 14))
+        export_diag_btn.setIcon(render_ui_icon("download", 16, ic_sec))
+        export_diag_btn.setIconSize(QSize(16, 16))
         export_diag_btn.clicked.connect(self._export_diagnostics)
         diag_bar.addWidget(export_diag_btn)
         dl.addLayout(diag_bar)
@@ -385,7 +385,7 @@ class SettingsDialog(QDialog):
         self._diag_text.setReadOnly(True)
         self._diag_text.setPlainText("正在加载诊断数据...")
         dl.addWidget(self._diag_text, stretch=1)
-        self._tabs.addTab(self._diag_tab, render_ui_icon("activity", 14, ic_sec), "设备诊断")
+        self._tabs.addTab(self._diag_tab, render_ui_icon("activity", 16, ic_sec), "设备诊断")
 
         self._tab_icon_names = ["settings", "pet", "cpu", "activity"]
         self._tabs.currentChanged.connect(self._on_tab_changed)
@@ -397,13 +397,13 @@ class SettingsDialog(QDialog):
         btn_row.addStretch()
         cancel_btn = QPushButton("取消")
         cancel_btn.setProperty("btnRole", "secondary")
-        cancel_btn.setIcon(render_ui_icon("close", 14, ic_sec))
-        cancel_btn.setIconSize(QSize(14, 14))
+        cancel_btn.setIcon(render_ui_icon("close", 16, ic_sec))
+        cancel_btn.setIconSize(QSize(16, 16))
         cancel_btn.clicked.connect(self.reject)
         save_btn = QPushButton("保存并应用")
         save_btn.setObjectName("PrimaryButton")
-        save_btn.setIcon(render_ui_icon("save", 14, "#FFFFFF"))
-        save_btn.setIconSize(QSize(14, 14))
+        save_btn.setIcon(render_ui_icon("save", 16, "#FFFFFF"))
+        save_btn.setIconSize(QSize(16, 16))
         save_btn.clicked.connect(self._save_and_accept)
         btn_row.addWidget(cancel_btn)
         btn_row.addWidget(save_btn)
@@ -414,7 +414,7 @@ class SettingsDialog(QDialog):
         ic_sec = pal["text_secondary"]
         for i, name in enumerate(self._tab_icon_names):
             col = "#FFFFFF" if i == active_index else ic_sec
-            self._tabs.setTabIcon(i, render_ui_icon(name, 14, col))
+            self._tabs.setTabIcon(i, render_ui_icon(name, 16, col))
 
     def _on_tab_changed(self, index: int) -> None:
         self._refresh_tab_icons(index)

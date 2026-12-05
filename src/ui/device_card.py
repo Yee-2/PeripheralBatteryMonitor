@@ -148,7 +148,7 @@ class DeviceCard(QFrame):
         self._pin_btn.setObjectName("PinButton")
         self._pin_btn.setCheckable(True)
         self._pin_btn.setFixedSize(28, 28)
-        self._pin_btn.setIconSize(QSize(13, 13))
+        self._pin_btn.setIconSize(QSize(14, 14))
         self._pin_btn.setToolTip("置顶显示到系统托盘图标")
         self._pin_btn.clicked.connect(
             lambda checked: self.pin_toggled.emit(self.device.device_id, checked)
@@ -305,7 +305,7 @@ class DeviceCard(QFrame):
             self._pin_btn.setChecked(is_pinned)
             pin_col = pal["accent"] if is_pinned else pal["text_muted"]
             self._pin_btn.setIcon(
-                render_ui_icon("pin_filled" if is_pinned else "pin", size=13, color=pin_col)
+                render_ui_icon("pin_filled" if is_pinned else "pin", size=14, color=pin_col)
             )
             self._pin_btn.blockSignals(False)
             self._bar.setVisible(True)
