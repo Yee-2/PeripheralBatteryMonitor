@@ -167,12 +167,12 @@ class MchoseControlAdapter(VendorControlAdapter):
         params: list[DeviceParam] = [
             DeviceParam(
                 key="mchose_eq_mode",
-                label="耳机硬件 EQ 音效模式",
+                label="EQ 音效模式",
                 section=SECTION_MCHOSE,
                 param_type=ParamType.CHOICE,
                 value=eq_mode if eq_mode is not None else int(cached.get("mchose_eq_mode", 0)),
                 choices=MCHOSE_EQ_CHOICES,
-                hint="通过 0xFF90 HID 实时切换迈从耳机 DSP 音效",
+                hint="选择适合当前使用场景的耳机音效",
                 readable=eq_mode is not None,
             )
         ]

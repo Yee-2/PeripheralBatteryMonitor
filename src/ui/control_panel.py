@@ -1,13 +1,14 @@
-"""v3.2.0 Round 2 open hero & borderless hairline parameter panel mirroring PBM-UI-v32."""
+"""v3.2.0 P0-fixed open hero & adaptive zero-clipping parameter control panel."""
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QAction, QColor, QFontMetrics, QGuiApplication
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QRect, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QAction, QColor, QFontMetrics, QGuiApplication, QResizeEvent
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
@@ -18,6 +19,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -41,6 +43,41 @@ from src.ui.widgets_animated import (
     SegmentedBatteryIcon,
 )
 
+_SECTION_SPLIT_RE = re.compile(r"^(.+?)\s*[（(](.+?)[)）]\s*$")
+_HORIZONTAL_LABEL_MIN_W = 168
+_STACKED_LABEL_THRESHOLD_PX = 152
+
+
+def split_section_title(raw_title: str) -> tuple[str, str]:
+    """Split '硬件参数 (MCHOSE M-HUB)' -> ('硬件参数', 'MCHOSE M-HUB') for clean visual hierarchy."""
+    m = _SECTION_SPLIT_RE.match((raw_title or "").strip())
+    if m:
+        return m.group(1).strip(), m.group(2).strip()
+    return (raw_title or "").strip(), ""
+
+
+def compute_wrapped_label_min_height(label: QLabel, available_width: int) -> int:
+    """Measure exact pixel height required for a QLabel's text at available_width using QFontMetrics."""
+    fm = QFontMetrics(label.font())
+    text = label.text() or ""
+    if not text:
+        return fm.height() + 4
+    w = max(80, int(available_width))
+    rect = fm.boundingRect(QRect(0, 0, w, 10000), int(Qt.TextFlag.TextWordWrap), text)
+    # Extra vertical breathing room prevents top/bottom descender clipping on CJK fonts across DPI scales
+    return max(fm.height() + 4, rect.height() + 6)
+
+
+def should_stack_param_row(param: DeviceParam, fm: QFontMetrics, panel_width: int) -> bool:
+    """Decide whether a parameter row should use vertical stacked layout (title -> hint -> control)."""
+    if param.param_type == ParamType.CHOICE:
+        return True
+    if panel_width < 560:
+        return True
+    if fm.horizontalAdvance(param.label) > _STACKED_LABEL_THRESHOLD_PX:
+        return True
+    return False
+
 
 @dataclass
 class _ParamRowBinding:
@@ -50,8 +87,14 @@ class _ParamRowBinding:
     sync_widget: Callable[[Any], None]
 
 
+@dataclass
+class _TrackedLabel:
+    label: QLabel
+    fixed_width: Optional[int] = None  # None = stretch full width of panel
+
+
 class DeviceControlPanel(QWidget):
-    """Open hero showcase (large product illustration + big %) + borderless hairline controls."""
+    """Adaptive hero showcase + zero-clipping grouped hairline parameter controls."""
 
     param_apply_requested = pyqtSignal(object, str, object)
     params_save_requested = pyqtSignal(object, dict)
@@ -77,6 +120,9 @@ class DeviceControlPanel(QWidget):
         self._saved_values: dict[str, Any] = {}
         self._draft_values: dict[str, Any] = {}
         self._bindings: dict[str, _ParamRowBinding] = {}
+        self._tracked_labels: list[_TrackedLabel] = []
+        self._last_layout_mode: Optional[bool] = None  # narrow vs wide
+        self._hero_compact: Optional[bool] = None
         self._loading = False
         self._saving = False
         self._build_ui()
@@ -90,29 +136,27 @@ class DeviceControlPanel(QWidget):
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
-        # ── Open Borderless Hero Device Showcase ──
+        # ── Responsive Open Hero Device Showcase ──
         self._header_card = QWidget()
-        hl = QHBoxLayout(self._header_card)
-        hl.setContentsMargins(4, 8, 4, 8)
-        hl.setSpacing(28)
+        self._hero_layout = QHBoxLayout(self._header_card)
+        self._hero_layout.setContentsMargins(4, 2, 4, 2)
+        self._hero_layout.setSpacing(24)
 
-        # Left: LARGE floating transparent 3D product illustration (216x168!)
         self._hero_art = QLabel()
-        self._hero_art.setFixedSize(218, 170)
+        self._hero_art.setFixedSize(166, 122)
         self._hero_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hl.addWidget(self._hero_art)
+        self._hero_layout.addWidget(self._hero_art)
 
-        # Right: Bold Name + ••• overflow menu | Calm status line | GIANT % + Segmented bar
         info_col = QVBoxLayout()
         info_col.setAlignment(Qt.AlignmentFlag.AlignVCenter)
-        info_col.setSpacing(6)
+        info_col.setSpacing(4)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(10)
         self._name_lbl = QLabel("请选择左侧外设")
-        self._name_lbl.setStyleSheet("font-size: 26px; font-weight: 800;")
+        self._name_lbl.setStyleSheet("font-size: 24px; font-weight: 800;")
         top_row.addWidget(self._name_lbl, stretch=1)
 
         self._overflow_btn = QPushButton("")
@@ -125,36 +169,35 @@ class DeviceControlPanel(QWidget):
         info_col.addLayout(top_row)
 
         self._subtitle_lbl = QLabel("")
-        self._subtitle_lbl.setStyleSheet("font-size: 14px; font-weight: 500;")
+        self._subtitle_lbl.setStyleSheet("font-size: 13.5px; font-weight: 500;")
         info_col.addWidget(self._subtitle_lbl)
 
-        info_col.addSpacing(8)
+        info_col.addSpacing(4)
 
         bat_row = QHBoxLayout()
-        bat_row.setSpacing(16)
+        bat_row.setSpacing(14)
         bat_row.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self._hero_pct_lbl = QLabel("--")
         bat_row.addWidget(self._hero_pct_lbl)
 
-        self._hero_seg_icon = SegmentedBatteryIcon(width=66, height=30)
+        self._hero_seg_icon = SegmentedBatteryIcon(width=60, height=28)
         bat_row.addWidget(self._hero_seg_icon)
 
         self._hero_wired_ico = QLabel()
-        self._hero_wired_ico.setFixedSize(30, 30)
+        self._hero_wired_ico.setFixedSize(28, 28)
         self._hero_wired_ico.setVisible(False)
         bat_row.addWidget(self._hero_wired_ico)
 
         bat_row.addStretch()
         info_col.addLayout(bat_row)
 
-        # Compatibility hidden buttons used by existing API hooks
         self._reload_btn = QPushButton("读取参数")
         self._reload_btn.setIconSize(QSize(16, 16))
         self._reload_btn.setVisible(False)
         self._reload_btn.clicked.connect(self._on_reload_clicked)
 
-        hl.addLayout(info_col, stretch=1)
+        self._hero_layout.addLayout(info_col, stretch=1)
         root.addWidget(self._header_card)
 
         # ── Clean Underline Sub-Tab Bar ──
@@ -178,14 +221,14 @@ class DeviceControlPanel(QWidget):
 
         self._stack = QStackedWidget()
 
-        # Page 0: Open borderless hairline parameter rows
+        # Page 0: Grouped adaptive parameter cards
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._body = QWidget()
         self._body_layout = QVBoxLayout(self._body)
-        self._body_layout.setContentsMargins(0, 4, 4, 12)
-        self._body_layout.setSpacing(0)
+        self._body_layout.setContentsMargins(0, 6, 8, 14)
+        self._body_layout.setSpacing(14)
         self._body_layout.addStretch()
         self._scroll.setWidget(self._body)
         self._stack.addWidget(self._scroll)
@@ -194,18 +237,18 @@ class DeviceControlPanel(QWidget):
         self._history_page = self._build_history_page()
         self._stack.addWidget(self._history_page)
 
-        # Page 2: Grouped Device Info (VID/PID, voltage, firmware live cleanly here!)
+        # Page 2: Grouped Device Info
         self._info_page = self._build_info_page()
         self._stack.addWidget(self._info_page)
 
         root.addWidget(self._stack, stretch=1)
 
-        # ── Auto-Hidden Hairline Bottom Save Bar (mirrors PBM-UI-v32) ──
+        # ── Auto-Hidden Hairline Bottom Save Bar ──
         self._footer = QFrame()
         self._footer.setObjectName("StickyActionFooter")
         self._footer.setProperty("dirty", "false")
         fl = QHBoxLayout(self._footer)
-        fl.setContentsMargins(4, 14, 4, 16)
+        fl.setContentsMargins(4, 12, 4, 14)
         fl.setSpacing(12)
 
         self._dirty_status_lbl = QLabel("已与设备同步")
@@ -228,6 +271,50 @@ class DeviceControlPanel(QWidget):
         root.addWidget(self._footer)
         self._refresh_action_icons()
         self._set_empty_state()
+
+    def _apply_hero_sizing(self) -> None:
+        compact = self.height() > 0 and self.height() < 600
+        if self._hero_compact == compact and self._device is not None:
+            return
+        self._hero_compact = compact
+        art_w, art_h = (132, 96) if compact else (164, 120)
+        self._hero_art.setFixedSize(art_w, art_h)
+        if self._device is not None:
+            custom_ico = self._config.custom_icons.get(self._device.device_id, "")
+            self._hero_art.setPixmap(
+                get_device_illustration_pixmap(
+                    self._device,
+                    width=art_w - 2,
+                    height=art_h - 2,
+                    custom_icon_path=custom_ico,
+                )
+            )
+            name_sz = 21 if compact else 24
+            pct_sz = 40 if compact else 48
+            pal = get_palette(self._config.theme)
+            disp = describe_device_battery(self._device, low_threshold=self._config.low_battery_threshold)
+            self._name_lbl.setStyleSheet(f"font-size: {name_sz}px; font-weight: 800; color: {pal['text']};")
+            if disp.show_bar and self._device.battery_percent is not None:
+                pct_col = pal["danger"] if disp.is_warning else pal["text"]
+                self._hero_pct_lbl.setStyleSheet(f"font-size: {pct_sz}px; font-weight: 800; color: {pct_col};")
+
+    def _recalculate_label_heights(self) -> None:
+        panel_w = max(340, self._scroll.viewport().width() - 52)
+        for item in self._tracked_labels:
+            if item.label is None:
+                continue
+            avail = item.fixed_width if item.fixed_width is not None else panel_w
+            min_h = compute_wrapped_label_min_height(item.label, avail)
+            item.label.setMinimumHeight(min_h)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._apply_hero_sizing()
+        is_narrow = self.width() < 560
+        if self._params and not self._loading and self._last_layout_mode is not None and is_narrow != self._last_layout_mode:
+            self._render_params()
+        else:
+            self._recalculate_label_heights()
 
     def _show_device_overflow_menu(self) -> None:
         if self._device is None:
@@ -291,7 +378,7 @@ class DeviceControlPanel(QWidget):
     def _build_history_page(self) -> QWidget:
         page = QWidget()
         lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 12, 2, 12)
+        lay.setContentsMargins(0, 10, 2, 12)
         lay.setSpacing(12)
 
         top_row = QHBoxLayout()
@@ -406,11 +493,11 @@ class DeviceControlPanel(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page = QWidget()
         self._info_layout = QVBoxLayout(page)
-        self._info_layout.setContentsMargins(0, 12, 6, 12)
+        self._info_layout.setContentsMargins(0, 10, 6, 12)
         self._info_layout.setSpacing(12)
 
         hdr_bar = QHBoxLayout()
-        hdr = QLabel("设备详细档案（包含 VID / PID、电压、固件版本等高级信息）")
+        hdr = QLabel("设备详细档案（包含 VID / PID、电压、固件版本与通信协议）")
         hdr.setProperty("role", "muted")
         hdr_bar.addWidget(hdr)
         hdr_bar.addStretch()
@@ -587,6 +674,7 @@ class DeviceControlPanel(QWidget):
             self._saved_values.clear()
             self._draft_values.clear()
             self._bindings.clear()
+            self._tracked_labels.clear()
             self._set_empty_state()
             return
         changed_id = self._device is None or self._device.device_id != device.device_id
@@ -600,6 +688,7 @@ class DeviceControlPanel(QWidget):
             self._saved_values.clear()
             self._draft_values.clear()
             self._bindings.clear()
+            self._tracked_labels.clear()
             self._render_loading_state()
             self._update_footer_state()
             self.reload_params_requested.emit(device)
@@ -683,51 +772,59 @@ class DeviceControlPanel(QWidget):
         pal = get_palette(self._config.theme)
         disp = describe_device_battery(dev, low_threshold=self._config.low_battery_threshold)
 
+        compact = self.height() > 0 and self.height() < 600
+        self._hero_compact = compact
+        art_w, art_h = (132, 96) if compact else (164, 120)
+        self._hero_art.setFixedSize(art_w, art_h)
+
         custom_ico = self._config.custom_icons.get(dev.device_id, "")
         self._hero_art.setPixmap(
-            get_device_illustration_pixmap(dev, width=216, height=168, custom_icon_path=custom_ico)
+            get_device_illustration_pixmap(dev, width=art_w - 2, height=art_h - 2, custom_icon_path=custom_ico)
         )
 
         display_name = self._config.custom_names.get(dev.device_id, dev.name)
+        name_sz = 21 if compact else 24
         self._name_lbl.setText(display_name)
-        self._name_lbl.setStyleSheet(f"font-size: 27px; font-weight: 800; color: {pal['text']};")
+        self._name_lbl.setStyleSheet(f"font-size: {name_sz}px; font-weight: 800; color: {pal['text']};")
 
-        # Calm single-line status (NO VID/PID/voltage/firmware clutter here!)
         status_word = "已连接" if dev.is_online else ("休眠中" if disp.is_sleeping else "已断开")
         if disp.is_charging:
             status_word = "充电中"
         elif disp.is_wired:
             status_word = "有线供电"
         self._subtitle_lbl.setText(f"{dev.connection.label}  ·  {status_word}")
-        self._subtitle_lbl.setStyleSheet(f"font-size: 14px; font-weight: 500; color: {pal['text_muted']};")
+        self._subtitle_lbl.setStyleSheet(f"font-size: 13.5px; font-weight: 500; color: {pal['text_muted']};")
 
         self._hero_seg_icon.set_theme(is_dark)
         self._hero_seg_icon.set_state(dev.battery_percent, dev.status, is_online=dev.is_online)
 
         if disp.show_bar and dev.battery_percent is not None:
             pct_col = pal["danger"] if disp.is_warning else pal["text"]
+            pct_sz = 40 if compact else 48
             self._hero_pct_lbl.setText(disp.primary_text)
-            self._hero_pct_lbl.setStyleSheet(f"font-size: 52px; font-weight: 800; color: {pct_col};")
+            self._hero_pct_lbl.setStyleSheet(f"font-size: {pct_sz}px; font-weight: 800; color: {pct_col};")
             self._hero_seg_icon.setVisible(True)
             self._hero_wired_ico.setVisible(False)
         elif disp.is_wired:
             self._hero_pct_lbl.setText("有线")
-            self._hero_pct_lbl.setStyleSheet(f"font-size: 38px; font-weight: 800; color: {pal['text']};")
+            self._hero_pct_lbl.setStyleSheet(f"font-size: 36px; font-weight: 800; color: {pal['text']};")
             self._hero_seg_icon.setVisible(False)
             self._hero_wired_ico.setVisible(True)
-            self._hero_wired_ico.setPixmap(render_ui_pixmap("plug", 28, pal["accent"]))
+            self._hero_wired_ico.setPixmap(render_ui_pixmap("plug", 26, pal["accent"]))
         else:
             self._hero_pct_lbl.setText(disp.primary_text)
-            self._hero_pct_lbl.setStyleSheet(f"font-size: 32px; font-weight: 800; color: {pal['text_muted']};")
+            self._hero_pct_lbl.setStyleSheet(f"font-size: 30px; font-weight: 800; color: {pal['text_muted']};")
             self._hero_seg_icon.setVisible(False)
             self._hero_wired_ico.setVisible(False)
 
     def _clear_body(self) -> None:
         self._bindings.clear()
+        self._tracked_labels.clear()
         while self._body_layout.count() > 0:
             item = self._body_layout.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.setParent(None)
                 w.deleteLater()
 
     def _render_loading_state(self) -> None:
@@ -740,30 +837,61 @@ class DeviceControlPanel(QWidget):
         self._body_layout.addStretch()
 
     def _render_params(self) -> None:
-        """Render clean open horizontal parameter rows separated purely by hairlines."""
+        """Render grouped clean cards matching the SVG wireframe with adaptive zero-clipping rows."""
         self._clear_body()
         if self._device is None:
             return
+
+        pal = get_palette(self._config.theme)
+        panel_w = max(400, self.width())
+        self._last_layout_mode = panel_w < 560
 
         grouped: dict[str, list[DeviceParam]] = defaultdict(list)
         for p in self._params:
             grouped[p.section].append(p)
 
         for section_title, items in grouped.items():
-            # Subtle section label only when multiple groups exist
-            if len(grouped) > 1:
-                shdr = QLabel(section_title)
-                shdr.setProperty("role", "muted")
-                shdr.setContentsMargins(2, 16, 0, 4)
-                shdr.setStyleSheet("font-size: 11.5px; font-weight: 600;")
-                self._body_layout.addWidget(shdr)
+            main_t, sub_t = split_section_title(section_title)
+            hdr_row = QHBoxLayout()
+            hdr_row.setContentsMargins(2, 4, 2, 0)
+            hdr_row.setSpacing(10)
+            t_lbl = QLabel(main_t)
+            t_lbl.setStyleSheet(f"font-size: 15.5px; font-weight: 800; color: {pal['text']};")
+            hdr_row.addWidget(t_lbl)
+            if sub_t:
+                s_lbl = QLabel(sub_t)
+                s_lbl.setStyleSheet(f"font-size: 11.5px; font-weight: 500; color: {pal['text_muted']};")
+                hdr_row.addWidget(s_lbl)
+            hdr_row.addStretch()
 
-            for param in items:
-                self._body_layout.addWidget(self._build_param_widget(param))
+            hdr_wrap = QWidget()
+            hdr_wrap.setLayout(hdr_row)
+            self._body_layout.addWidget(hdr_wrap)
 
-        # Personalization: per-device low threshold row inline if battery supported
+            group_card = QFrame()
+            group_card.setObjectName("ParamGroupCard")
+            gcl = QVBoxLayout(group_card)
+            gcl.setContentsMargins(0, 0, 0, 0)
+            gcl.setSpacing(0)
+
+            for idx, param in enumerate(items):
+                row = self._build_param_widget(param, panel_w=panel_w)
+                if idx == len(items) - 1:
+                    row.setProperty("lastRow", "true")
+                gcl.addWidget(row)
+
+            self._body_layout.addWidget(group_card)
+
         if self._device.battery_percent is not None:
-            self._body_layout.addWidget(self._build_threshold_row(self._device))
+            pref_card = QFrame()
+            pref_card.setObjectName("ParamGroupCard")
+            pcl = QVBoxLayout(pref_card)
+            pcl.setContentsMargins(0, 0, 0, 0)
+            pcl.setSpacing(0)
+            tr = self._build_threshold_row(self._device)
+            tr.setProperty("lastRow", "true")
+            pcl.addWidget(tr)
+            self._body_layout.addWidget(pref_card)
 
         self._body_layout.addStretch()
 
@@ -772,6 +900,7 @@ class DeviceControlPanel(QWidget):
             if binding is not None:
                 binding.sync_widget(val)
         self._update_dirty_indicators()
+        self._recalculate_label_heights()
 
     def _set_draft_value(self, key: str, value: Any) -> None:
         self._draft_values[key] = value
@@ -827,49 +956,55 @@ class DeviceControlPanel(QWidget):
             self._save_btn.setEnabled(False)
             self._save_btn.setText("保存更改")
 
-    def _build_param_widget(self, param: DeviceParam) -> QWidget:
-        """Horizontal borderless row: [bold label (left)] | [generous control (right)]."""
-        row_frame = QFrame()
-        row_frame.setObjectName("ParamRow")
-        row_frame.setProperty("dirty", "false")
-        outer = QVBoxLayout(row_frame)
-        outer.setContentsMargins(2, 13, 2, 13)
-        outer.setSpacing(5)
-
-        main_row = QHBoxLayout()
-        main_row.setSpacing(20)
-
-        label_col = QVBoxLayout()
-        label_col.setSpacing(3)
-        label_col.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+    def _build_label_block(
+        self,
+        param: DeviceParam,
+        dirty_badge: QLabel,
+        *,
+        stacked: bool,
+    ) -> tuple[QLabel, Optional[QLabel]]:
         lbl = QLabel(param.label)
         lbl.setProperty("role", "paramLabel")
         lbl.setWordWrap(True)
-        label_col.addWidget(lbl)
-        dirty_badge = QLabel("待保存")
-        dirty_badge.setProperty("role", "dirtyBadge")
-        dirty_badge.setMaximumWidth(56)
-        dirty_badge.setVisible(False)
-        label_col.addWidget(dirty_badge, alignment=Qt.AlignmentFlag.AlignLeft)
-        label_wrap = QWidget()
-        label_wrap.setLayout(label_col)
-        label_wrap.setFixedWidth(136)
-        main_row.addWidget(label_wrap)
+        lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        lbl.ensurePolished()
 
+        hint_lbl: Optional[QLabel] = None
+        if param.hint:
+            hint_lbl = QLabel(param.hint)
+            hint_lbl.setProperty("role", "hint")
+            hint_lbl.setWordWrap(True)
+            hint_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            hint_lbl.ensurePolished()
+
+        if stacked:
+            self._tracked_labels.append(_TrackedLabel(lbl, fixed_width=None))
+            if hint_lbl is not None:
+                self._tracked_labels.append(_TrackedLabel(hint_lbl, fixed_width=None))
+        else:
+            self._tracked_labels.append(_TrackedLabel(lbl, fixed_width=_HORIZONTAL_LABEL_MIN_W))
+            if hint_lbl is not None:
+                self._tracked_labels.append(_TrackedLabel(hint_lbl, fixed_width=_HORIZONTAL_LABEL_MIN_W))
+
+        return lbl, hint_lbl
+
+    def _build_control_widget(self, param: DeviceParam) -> tuple[QWidget, Callable[[Any], None]]:
         is_dark = self._config.theme == "dark"
-        sync_fn: Callable[[Any], None] = lambda _v: None
 
         if param.param_type == ParamType.SLIDER:
-            step = max(1, int(param.step))
-            ctrl_col = QVBoxLayout()
-            ctrl_col.setSpacing(8)
+            wrap = QWidget()
+            ctrl_col = QVBoxLayout(wrap)
+            ctrl_col.setContentsMargins(0, 0, 0, 0)
+            ctrl_col.setSpacing(7)
             slider_line = QHBoxLayout()
-            slider_line.setSpacing(16)
+            slider_line.setSpacing(14)
 
+            step = max(1, int(param.step))
             slider = NoWheelSlider(Qt.Orientation.Horizontal)
             steps_min = int(param.min_val) // step
             steps_max = int(param.max_val) // step
             slider.setRange(steps_min, steps_max)
+            slider.setMinimumWidth(140)
             slider_line.addWidget(slider, stretch=1)
 
             stepper = NoWheelSpinBox()
@@ -935,10 +1070,9 @@ class DeviceControlPanel(QWidget):
                 ctrl_col.addLayout(prow)
 
             _apply_slider_ui(param.value)
-            sync_fn = _apply_slider_ui
-            main_row.addLayout(ctrl_col, stretch=1)
+            return wrap, _apply_slider_ui
 
-        elif param.param_type == ParamType.CHOICE:
+        if param.param_type == ParamType.CHOICE:
             seg_bar = QFrame()
             seg_bar.setObjectName("SegmentedBar")
             bl = QHBoxLayout(seg_bar)
@@ -952,6 +1086,7 @@ class DeviceControlPanel(QWidget):
                 pos = "only" if n == 1 else ("first" if idx == 0 else ("last" if idx == n - 1 else "mid"))
                 btn.setProperty("segPos", pos)
                 btn.setCheckable(True)
+                btn.setMinimumHeight(40)
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 buttons.append((btn, cval))
                 bl.addWidget(btn, stretch=1)
@@ -966,25 +1101,97 @@ class DeviceControlPanel(QWidget):
                 btn.clicked.connect(lambda _chk, v=cval: (_apply_choice_ui(v), self._set_draft_value(param.key, v)))
 
             _apply_choice_ui(param.value)
-            sync_fn = _apply_choice_ui
-            main_row.addWidget(seg_bar, stretch=1)
+            return seg_bar, _apply_choice_ui
 
-        elif param.param_type == ParamType.TOGGLE:
-            sw = AnimatedToggleSwitch()
-            sw.set_theme(is_dark)
-            sw.setCheckedNoAnim(bool(param.value))
-            sw.toggled.connect(lambda chk, k=param.key: self._set_draft_value(k, chk))
-            main_row.addStretch()
-            main_row.addWidget(sw)
-            sync_fn = lambda val: sw.setCheckedNoAnim(bool(val))
+        # ParamType.TOGGLE
+        sw = AnimatedToggleSwitch()
+        sw.set_theme(is_dark)
+        sw.setCheckedNoAnim(bool(param.value))
+        sw.toggled.connect(lambda chk, k=param.key: self._set_draft_value(k, chk))
+        return sw, (lambda val: sw.setCheckedNoAnim(bool(val)))
 
-        outer.addLayout(main_row)
-        if param.hint:
-            hl = QLabel(param.hint)
-            hl.setProperty("role", "hint")
-            hl.setContentsMargins(156, 0, 0, 0)
-            hl.setWordWrap(True)
-            outer.addWidget(hl)
+    def _build_param_widget(self, param: DeviceParam, *, panel_w: int) -> QFrame:
+        """Build an adaptive zero-clipping row: stacked vertical for choices/long titles, horizontal otherwise."""
+        row_frame = QFrame()
+        row_frame.setObjectName("ParamRow")
+        row_frame.setProperty("dirty", "false")
+        row_frame.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+
+        dirty_badge = QLabel("待保存")
+        dirty_badge.setProperty("role", "dirtyBadge")
+        dirty_badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        dirty_badge.setVisible(False)
+
+        probe_lbl = QLabel(param.label)
+        probe_lbl.setProperty("role", "paramLabel")
+        probe_lbl.ensurePolished()
+        stacked = should_stack_param_row(param, QFontMetrics(probe_lbl.font()), panel_w)
+        probe_lbl.deleteLater()
+
+        lbl, hint_lbl = self._build_label_block(param, dirty_badge, stacked=stacked)
+        ctrl_widget, sync_fn = self._build_control_widget(param)
+
+        if stacked:
+            vl = QVBoxLayout(row_frame)
+            vl.setContentsMargins(18, 14, 18, 16)
+            vl.setSpacing(6)
+
+            hdr = QHBoxLayout()
+            hdr.setSpacing(8)
+            hdr.addWidget(lbl, stretch=1)
+            hdr.addWidget(dirty_badge, alignment=Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            vl.addLayout(hdr)
+
+            if hint_lbl is not None:
+                vl.addWidget(hint_lbl)
+
+            vl.addSpacing(4)
+            if param.param_type == ParamType.TOGGLE:
+                tg_row = QHBoxLayout()
+                tg_row.addStretch()
+                tg_row.addWidget(ctrl_widget)
+                vl.addLayout(tg_row)
+            else:
+                vl.addWidget(ctrl_widget)
+        else:
+            hl = QHBoxLayout(row_frame)
+            hl.setContentsMargins(18, 14, 18, 14)
+            hl.setSpacing(18)
+
+            left_col = QVBoxLayout()
+            left_col.setContentsMargins(0, 0, 0, 0)
+            left_col.setSpacing(3)
+            left_col.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+
+            t_row = QHBoxLayout()
+            t_row.setContentsMargins(0, 0, 0, 0)
+            t_row.setSpacing(6)
+            t_row.addWidget(lbl)
+            t_row.addWidget(dirty_badge, alignment=Qt.AlignmentFlag.AlignVCenter)
+            t_row.addStretch()
+            left_col.addLayout(t_row)
+
+            if hint_lbl is not None:
+                left_col.addWidget(hint_lbl)
+
+            lbl_box = QWidget()
+            lbl_box.setMinimumWidth(_HORIZONTAL_LABEL_MIN_W)
+            lbl_box.setMaximumWidth(210)
+            lbl_box.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+            lbl_box.setLayout(left_col)
+            hl.addWidget(lbl_box, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+            if param.param_type == ParamType.TOGGLE:
+                hl.addStretch(1)
+                hl.addWidget(ctrl_widget, alignment=Qt.AlignmentFlag.AlignVCenter)
+            else:
+                hl.addWidget(ctrl_widget, stretch=1, alignment=Qt.AlignmentFlag.AlignVCenter)
+
+        # Compute initial safe minimum heights right away so even first paint never clips
+        avail = max(320, panel_w - 60) if stacked else _HORIZONTAL_LABEL_MIN_W
+        lbl.setMinimumHeight(compute_wrapped_label_min_height(lbl, avail))
+        if hint_lbl is not None:
+            hint_lbl.setMinimumHeight(compute_wrapped_label_min_height(hint_lbl, avail))
 
         self._bindings[param.key] = _ParamRowBinding(
             key=param.key,
@@ -999,10 +1206,10 @@ class DeviceControlPanel(QWidget):
         row_frame.setObjectName("ParamRow")
         row_frame.setProperty("dirty", "false")
         trow = QHBoxLayout(row_frame)
-        trow.setContentsMargins(2, 12, 2, 12)
+        trow.setContentsMargins(18, 12, 18, 12)
         trow.setSpacing(12)
 
-        tlbl = QLabel("低电量提醒")
+        tlbl = QLabel("低电量提醒阈值")
         tlbl.setProperty("role", "paramLabel")
         dirty_badge = QLabel("待保存")
         dirty_badge.setProperty("role", "dirtyBadge")

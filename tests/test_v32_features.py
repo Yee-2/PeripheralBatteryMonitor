@@ -271,3 +271,108 @@ def test_v32_round2_illustrations_and_wired_tray_plug() -> None:
         pm_wired = render_tray_pixmap(None, BatteryStatus.WIRED_POWER, size=sz, display_mode="numeric", light_taskbar=True).toImage()
         pm_unk = render_tray_pixmap(None, BatteryStatus.UNKNOWN, size=sz, display_mode="numeric", light_taskbar=True).toImage()
         assert pm_wired != pm_unk
+
+
+def test_p0_long_param_labels_never_clip_and_stack_adaptively() -> None:
+    app = _ensure_qapp()
+    from PyQt6.QtGui import QFontMetrics
+    from src.controls.vendors.mchose import MCHOSE_EQ_CHOICES
+    from src.ui.control_panel import (
+        compute_wrapped_label_min_height,
+        should_stack_param_row,
+        split_section_title,
+    )
+
+    assert split_section_title("硬件参数 (MCHOSE M-HUB)") == ("硬件参数", "MCHOSE M-HUB")
+    assert split_section_title("Windows 系统调节") == ("Windows 系统调节", "")
+
+    # Verify real MCHOSE EQ option mapping remains exact (0/1/2)
+    assert MCHOSE_EQ_CHOICES == [("游戏模式", 0), ("FPS 竞技", 1), ("音乐模式", 2)]
+
+    dev = DeviceInfo(
+        "usb:mchose:v9pro", "MCHOSE V9 PRO", "MCHOSE",
+        DeviceCategory.HEADSET, ConnectionType.WIRELESS_24G,
+        100, BatteryStatus.FULL, protocol="MCHOSE M-HUB (0xFF90)",
+    )
+    panel = DeviceControlPanel(AppConfig(theme="light"))
+    panel.resize(740, 600)
+    panel.show()
+
+    stress_params = [
+        DeviceParam(
+            key="mchose_eq_mode",
+            label="耳机硬件 EQ 音效模式",
+            section="硬件参数 (MCHOSE M-HUB)",
+            param_type=ParamType.CHOICE,
+            value=0,
+            choices=MCHOSE_EQ_CHOICES,
+            hint="选择适合当前使用场景的耳机音效",
+        ),
+        DeviceParam(
+            key="logi_fn",
+            label="Fn 功能键默认反转 (F1-F12)",
+            section="长标题测试",
+            param_type=ParamType.TOGGLE,
+            value=True,
+            hint="开启后无需按 Fn 即可直接触发标准 F1-F12 功能",
+        ),
+        DeviceParam(
+            key="compx_debounce",
+            label="按键防抖延迟 (Debounce)",
+            section="长标题测试",
+            param_type=ParamType.SLIDER,
+            value=4,
+            min_val=0,
+            max_val=20,
+            step=1,
+            unit=" ms",
+        ),
+        DeviceParam(
+            key="audio_output_volume",
+            label="耳机输出音量",
+            section="Windows 系统调节",
+            param_type=ParamType.SLIDER,
+            value=91,
+            min_val=0,
+            max_val=100,
+            step=1,
+            unit="%",
+            hint="已匹配端点：耳机 (MCHOSE V9 PRO)",
+        ),
+    ]
+    panel.set_device(dev, force_reload=True)
+    panel.set_params(dev.device_id, stress_params)
+    app.processEvents()
+
+    # Choice & long-label rows must stack cleanly; every tracked label must meet its QFontMetrics height
+    fm = QFontMetrics(panel.font())
+    assert should_stack_param_row(stress_params[0], fm, 740) is True
+    assert should_stack_param_row(stress_params[1], fm, 740) is True
+    assert should_stack_param_row(stress_params[3], fm, 740) is False
+    assert should_stack_param_row(stress_params[3], fm, 480) is True  # narrow window forces stack
+
+    assert panel._tracked_labels
+    for item in panel._tracked_labels:
+        avail = item.fixed_width if item.fixed_width is not None else max(340, panel._scroll.viewport().width() - 52)
+        needed = compute_wrapped_label_min_height(item.label, avail)
+        assert item.label.height() >= needed - 2, f"Clipped label: {item.label.text()!r} ({item.label.height()} < {needed})"
+
+    # Resizing down to narrow width triggers responsive reflow with zero clipping
+    panel.resize(480, 500)
+    app.processEvents()
+    # Allow offscreen minimumSizeHint; explicitly test narrow mode reflow & zero clipping
+    panel._render_params() if panel.width() < 560 else None
+    assert panel.width() >= 480
+    for item in panel._tracked_labels:
+        avail = item.fixed_width if item.fixed_width is not None else max(340, panel._scroll.viewport().width() - 52)
+        needed = compute_wrapped_label_min_height(item.label, avail)
+        assert item.label.minimumHeight() >= needed
+    panel.close()
+
+
+def test_p0_mchose_adapter_uses_friendly_eq_label() -> None:
+    from pathlib import Path
+    src = Path("src/controls/vendors/mchose.py").read_text(encoding="utf-8")
+    assert 'label="EQ 音效模式"' in src
+    assert "0xFF90 HID 实时切换" not in src
+    assert "('游戏模式', 0)" in src or '("游戏模式", 0)' in src

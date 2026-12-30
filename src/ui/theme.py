@@ -404,15 +404,28 @@ QPushButton[subTab="true"]:checked {
     font-weight: 700;
     border-bottom: 3px solid #6D6CFF;
 }
+QFrame#ParamGroupCard {
+    background-color: #1D213B;
+    border: 1px solid #2C3256;
+    border-radius: 13px;
+}
 QFrame#ParamRow {
     background-color: transparent;
     border: none;
-    border-bottom: 1px solid #282D4C;
+    border-bottom: 1px solid #2A3052;
     border-radius: 0px;
 }
+QFrame#ParamRow[lastRow="true"] {
+    border-bottom: none;
+}
 QFrame#ParamRow[dirty="true"] {
-    background-color: rgba(109, 108, 255, 0.08);
+    background-color: rgba(109, 108, 255, 0.09);
     border-bottom: 1px solid #6D6CFF;
+}
+QFrame#ParamRow[lastRow="true"][dirty="true"] {
+    border-bottom: none;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
 }
 QFrame#StickyActionFooter {
     background-color: #191C32;
@@ -944,15 +957,28 @@ QPushButton[subTab="true"]:checked {
     font-weight: 700;
     border-bottom: 3px solid #2D2AE6;
 }
+QFrame#ParamGroupCard {
+    background-color: #FFFFFF;
+    border: 1px solid #E2E5F2;
+    border-radius: 13px;
+}
 QFrame#ParamRow {
     background-color: transparent;
     border: none;
-    border-bottom: 1px solid #E6E8F5;
+    border-bottom: 1px solid #E8EBF6;
     border-radius: 0px;
 }
+QFrame#ParamRow[lastRow="true"] {
+    border-bottom: none;
+}
 QFrame#ParamRow[dirty="true"] {
-    background-color: rgba(45, 42, 230, 0.04);
+    background-color: rgba(45, 42, 230, 0.045);
     border-bottom: 1px solid #4645EB;
+}
+QFrame#ParamRow[lastRow="true"][dirty="true"] {
+    border-bottom: none;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
 }
 QFrame#StickyActionFooter {
     background-color: #FFFFFF;
