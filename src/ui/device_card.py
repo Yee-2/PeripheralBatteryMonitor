@@ -94,8 +94,8 @@ class DeviceCard(QFrame):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 12, 14, 12)
-        root.setSpacing(8)
+        root.setContentsMargins(19, 13, 15, 13)
+        root.setSpacing(9)
 
         top_row = QHBoxLayout()
         top_row.setSpacing(12)
@@ -113,17 +113,13 @@ class DeviceCard(QFrame):
         title_row.setSpacing(6)
 
         self._name_lbl = QLabel("")
-        self._name_lbl.setStyleSheet("font-size: 13.5px; font-weight: 700;")
+        self._name_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
         title_row.addWidget(self._name_lbl)
 
         self._fav_ico = QLabel()
         self._fav_ico.setFixedSize(13, 13)
         self._fav_ico.setVisible(False)
         title_row.addWidget(self._fav_ico)
-
-        self._brand_ico = QLabel()
-        self._brand_ico.setFixedSize(16, 16)
-        title_row.addWidget(self._brand_ico)
 
         self._brand_lbl = QLabel("")
         self._brand_lbl.setProperty("badge", "brand")
@@ -195,7 +191,7 @@ class DeviceCard(QFrame):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         is_dark = self.theme != "light"
-        card_rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
+        card_rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
         radius = 14.0
 
         if is_dark:
@@ -326,7 +322,6 @@ class DeviceCard(QFrame):
                     device, size=44, custom_icon_path=custom_icon_path, is_dark=is_dark
                 )
             )
-            self._brand_ico.setPixmap(get_brand_logo_pixmap(device.brand, size=16))
 
         self._name_lbl.setText(display_name)
         self._fav_ico.setVisible(is_favorite)

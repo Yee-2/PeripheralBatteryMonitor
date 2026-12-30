@@ -369,3 +369,82 @@ def test_reconcile_preserves_real_name_over_usb_receiver_fallback() -> None:
     assert res1[0].name == "PRO X Wireless"
     res2 = mgr.reconcile([fallback], present_containers={"LOGI1"}, now_monotonic=25.0)
     assert res2[0].name == "PRO X Wireless"
+
+
+def test_runtime_estimate_avoids_false_minute_precision() -> None:
+    assert format_remaining_time(None) == "数据积累中"
+    assert format_remaining_time(0.4) == "约 25 分钟"
+    assert "小时" in format_remaining_time(1.5) and "分钟" in format_remaining_time(1.5)
+    # >= 2 hours must NOT output misleading minute-level precision
+    est_39 = format_remaining_time(39.67)
+    assert est_39 == "约 40 小时" and "分钟" not in est_39
+    assert format_remaining_time(72.0) == "约 3.0 天"
+
+
+def test_history_chart_renders_states_and_sparse_span() -> None:
+    _ensure_qapp()
+    from src.core.history import BatterySample
+
+    chart = BatteryHistoryChart()
+    chart.resize(540, 220)
+    now = time.time()
+    # Sparse (< 30 min) mixed states: discharging, charging, sleeping
+    chart.set_data(
+        [
+            BatterySample(now - 600, 100, BatteryStatus.CHARGING.value, True),
+            BatterySample(now - 300, 98, BatteryStatus.DISCHARGING.value, True),
+            BatterySample(now, 97, BatteryStatus.SLEEPING.value, False),
+        ],
+        window_hours=24,
+    )
+    pm = chart.grab()
+    assert not pm.isNull()
+    # Empty state renders cleanly
+    chart.set_data([], window_hours=24 * 7)
+    assert not chart.grab().isNull()
+
+
+def test_info_panel_grouped_cards_and_dynamic_col_width(tmp_path: Path) -> None:
+    _ensure_qapp()
+    from PyQt6.QtWidgets import QTableWidget
+
+    store = BatteryHistoryStore(path=tmp_path / "h.json", autosave=False)
+    dev = DeviceInfo(
+        "usb:m1", "PRO X Wireless", "Logitech", DeviceCategory.MOUSE,
+        ConnectionType.WIRELESS_24G, 85, BatteryStatus.DISCHARGING,
+        voltage_mv=4020, protocol="HID++ 2.0", vid=0x046D, pid=0xC547,
+        extra={"firmware_version": "25.1.18"},
+    )
+    panel = DeviceControlPanel(AppConfig(), history_store=store)
+    panel.resize(640, 720)
+    panel.set_device(dev, force_reload=False)
+    panel._switch_subtab(2)
+
+    tables = panel._info_sections_host.findChildren(QTableWidget)
+    assert len(tables) == 4  # 基本信息 / 连接信息 / 电池信息 / 硬件信息（高级）
+    for tbl in tables:
+        assert tbl.columnWidth(0) >= 124
+    panel.close()
+
+
+def test_battery_rail_distinguishes_wired_power_from_unknown() -> None:
+    _ensure_qapp()
+    from PyQt6.QtCore import QRectF
+    from PyQt6.QtGui import QImage, QPainter
+    from src.ui.pet_battery_rail import draw_battery_rail
+
+    wired = DeviceInfo("w1", "Jet75-II", "MCHOSE", DeviceCategory.KEYBOARD, ConnectionType.WIRED, None, BatteryStatus.WIRED_POWER)
+    unknown = DeviceInfo("u1", "BT Dev", "Sony", DeviceCategory.HEADSET, ConnectionType.BLUETOOTH, None, BatteryStatus.UNKNOWN)
+
+    imgs = []
+    for d in (wired, unknown):
+        layout = compute_battery_rail_layout("right", 1, QSize(200, 200))
+        img = QImage(layout.size.width(), layout.size.height(), QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p = QPainter(img)
+        draw_battery_rail(p, QRectF(0, 0, layout.size.width(), layout.size.height()), [d], layout, "dark")
+        p.end()
+        imgs.append(img)
+
+    # Rendered pixels for wired power ("USB" + bar) must differ from unknown ("--")
+    assert imgs[0] != imgs[1]

@@ -138,11 +138,12 @@ def draw_cyber_pet(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
     unit = w / 120.0
     panel = QRectF(rect.left() + unit * 4, rect.top() + cat_h, w - unit * 8, panel_h - unit * 3)
     is_dark = state.is_dark_theme
-    bg = QColor(15, 23, 42, 232) if is_dark else QColor(255, 255, 255, 242)
-    bd = QColor(state.accent_color.red(), state.accent_color.green(), state.accent_color.blue(), 170)
+    bg = QColor(15, 23, 42, 234) if is_dark else QColor(255, 255, 255, 244)
+    # Refined subtle border reducing high-saturation green distraction
+    bd = QColor(state.accent_color.red(), state.accent_color.green(), state.accent_color.blue(), 110 if is_dark else 95)
     p.setBrush(QBrush(bg))
-    p.setPen(QPen(bd, max(1.0, unit * 1.2)))
-    p.drawRoundedRect(panel, unit * 9, unit * 9)
+    p.setPen(QPen(bd, max(1.0, unit * 1.0)))
+    p.drawRoundedRect(panel, unit * 10, unit * 10)
 
     text_col = QColor("#F8FAFC") if is_dark else QColor("#0F172A")
     track_col = QColor("#1E293B") if is_dark else QColor("#E2E8F0")
@@ -348,7 +349,7 @@ def _draw_cat_body(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
     halo_r = body_w * 0.62
     halo_center = QPointF(cx, body_y + body_h * 0.52)
     halo = QRadialGradient(halo_center, halo_r)
-    alpha_core = 95 if (state.hovered or state.mood == PetMood.CHARGING) else 60
+    alpha_core = 64 if (state.hovered or state.mood == PetMood.CHARGING) else 38
     halo.setColorAt(0.0, QColor(accent.red(), accent.green(), accent.blue(), alpha_core))
     halo.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0))
     p.setBrush(QBrush(halo))
@@ -407,7 +408,7 @@ def _draw_cat_body(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
         inner.lineTo(cx + side * body_w * 0.38, body_y - body_h * 0.05)
         inner.lineTo(cx + side * body_w * 0.19, body_y + body_h * 0.08)
         inner.closeSubpath()
-        p.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), 190)))
+        p.setBrush(QBrush(QColor(accent.red(), accent.green(), accent.blue(), 145)))
         p.setPen(Qt.PenStyle.NoPen)
         p.drawPath(inner)
         p.setBrush(QBrush(ear_fill))

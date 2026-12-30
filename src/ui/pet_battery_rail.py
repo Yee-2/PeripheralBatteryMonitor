@@ -200,6 +200,7 @@ def draw_battery_rail(
         painter.drawRoundedRect(terminal, 0.7, 0.7)
 
         percent = device.battery_percent if is_online else None
+        is_wired_pwr = is_online and device.status.value == "wired_power" and percent is None
         if percent is not None:
             fill_h = max(1.0, (battery_h - 2.0) * max(0, min(100, percent)) / 100.0)
             fill_rect = QRectF(
@@ -209,9 +210,23 @@ def draw_battery_rail(
                 fill_h,
             )
             painter.drawRoundedRect(fill_rect, 1.0, 1.0)
+        elif is_wired_pwr:
+            # Distinct filled accent bar distinguishing wired power from unknown battery
+            fill_rect = QRectF(
+                battery_rect.left() + 1.2,
+                battery_rect.center().y() - 1.8,
+                max(1.0, battery_w - 2.4),
+                3.6,
+            )
+            painter.drawRoundedRect(fill_rect, 1.0, 1.0)
 
-        label = f"{max(0, min(100, percent))}%" if percent is not None else "--"
-        painter.setPen(text_color if is_online else muted)
+        if percent is not None:
+            label = f"{max(0, min(100, percent))}%"
+        elif is_wired_pwr:
+            label = "USB"
+        else:
+            label = "--"
+        painter.setPen(color if is_wired_pwr else (text_color if is_online else muted))
         painter.setFont(QFont("Microsoft YaHei UI", max(5, round(cell_rect.height() * 0.165)), QFont.Weight.DemiBold))
         label_rect = QRectF(
             cell_rect.left() + 1.0,

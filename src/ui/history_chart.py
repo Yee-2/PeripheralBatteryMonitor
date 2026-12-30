@@ -83,7 +83,7 @@ class BatteryHistoryChart(QWidget):
         p.setPen(QPen(QColor(pal["border"]), 1.0))
         p.drawRoundedRect(card_rect, 11.0, 11.0)
 
-        pad_l, pad_r, pad_t, pad_b = 46.0, 18.0, 18.0, 30.0
+        pad_l, pad_r, pad_t, pad_b = 46.0, 20.0, 24.0, 32.0
         plot = QRectF(pad_l, pad_t, max(10.0, w - pad_l - pad_r), max(10.0, h - pad_t - pad_b))
 
         # Horizontal grid lines (0%, 25%, 50%, 75%, 100%)
@@ -99,7 +99,7 @@ class BatteryHistoryChart(QWidget):
             p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
             p.setPen(lbl_col)
             p.drawText(
-                QRectF(4.0, y - 8.0, pad_l - 8.0, 16.0),
+                QRectF(4.0, y - 9.0, pad_l - 10.0, 18.0),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                 f"{pct}%",
             )
@@ -108,11 +108,11 @@ class BatteryHistoryChart(QWidget):
             self._points = []
             p.setPen(lbl_col)
             p.setFont(QFont("Microsoft YaHei UI", 10, QFont.Weight.DemiBold))
-            msg = "数据积累中 · 持续监测后将自动生成电量变化曲线"
+            msg = "暂无历史记录 · 持续监测后自动生成电量曲线（数据积累中）"
             if len(self._samples) == 1:
                 s0 = self._samples[0]
                 t_str = datetime.fromtimestamp(s0.ts).strftime("%H:%M")
-                msg = f"已记录 1 个样本（{t_str} · {s0.battery_percent}%）· 数据积累中"
+                msg = f"已记录 1 条（{t_str} · {s0.battery_percent}%）· 覆盖 < 1 分钟 · 数据积累中"
             p.drawText(plot, Qt.AlignmentFlag.AlignCenter, msg)
             p.end()
             return
@@ -128,18 +128,13 @@ class BatteryHistoryChart(QWidget):
             y = plot.bottom() - (max(0.0, min(100.0, pct)) / 100.0) * plot.height()
             self._points.append((QPointF(x, y), s))
 
-        # Area fill under curve
-        line_path = QPainterPath()
+        # Subtle area fill under curve
         area_path = QPainterPath()
         first_pt = self._points[0][0]
-        line_path.moveTo(first_pt)
         area_path.moveTo(QPointF(first_pt.x(), plot.bottom()))
         area_path.lineTo(first_pt)
-
         for pt, _s in self._points[1:]:
-            line_path.lineTo(pt)
             area_path.lineTo(pt)
-
         last_pt = self._points[-1][0]
         area_path.lineTo(QPointF(last_pt.x(), plot.bottom()))
         area_path.closeSubpath()
@@ -147,39 +142,71 @@ class BatteryHistoryChart(QWidget):
         accent = QColor(pal["accent"])
         grad = QLinearGradient(0, plot.top(), 0, plot.bottom())
         g_top = QColor(accent)
-        g_top.setAlpha(95 if is_dark else 75)
+        g_top.setAlpha(72 if is_dark else 58)
         g_bot = QColor(accent)
-        g_bot.setAlpha(6)
+        g_bot.setAlpha(4)
         grad.setColorAt(0.0, g_top)
         grad.setColorAt(1.0, g_bot)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QBrush(grad))
         p.drawPath(area_path)
 
-        # Curve stroke
-        p.setPen(QPen(accent, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(line_path)
-
-        # Charging sample dots
+        # Styled segment strokes distinguishing charging, discharging, and sleeping/offline
         chg_col = QColor(pal["warning"])
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(chg_col))
+        sleep_col = QColor(pal["text_muted"])
+        for (p1, s1), (p2, s2) in zip(self._points, self._points[1:]):
+            if (not s1.is_online) or (not s2.is_online) or s1.status == BatteryStatus.SLEEPING.value or s2.status == BatteryStatus.SLEEPING.value:
+                seg_pen = QPen(sleep_col, 1.8, Qt.PenStyle.DashLine, Qt.PenCapStyle.RoundCap)
+            elif s1.status == BatteryStatus.CHARGING.value or s2.status == BatteryStatus.CHARGING.value:
+                seg_pen = QPen(chg_col, 2.3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            else:
+                seg_pen = QPen(accent, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            p.setPen(seg_pen)
+            p.drawLine(p1, p2)
+
+        # Highlight charging & sleeping/offline sample markers
         for pt, s in self._points:
             if s.status == BatteryStatus.CHARGING.value:
-                p.drawEllipse(pt, 3.0, 3.0)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(chg_col))
+                p.drawEllipse(pt, 3.2, 3.2)
+            elif (not s.is_online) or s.status == BatteryStatus.SLEEPING.value:
+                p.setBrush(QBrush(QColor(pal["input"])))
+                p.setPen(QPen(sleep_col, 1.4))
+                p.drawEllipse(pt, 2.8, 2.8)
 
-        # Time axis labels (start, mid, end)
+        # Clear 4-tick time axis labels for both 24h and 7d views
         fmt = "%H:%M" if self._window_hours <= 24 else "%m-%d"
-        t_labels = [
-            (plot.left(), datetime.fromtimestamp(t_min).strftime(fmt), Qt.AlignmentFlag.AlignLeft),
-            (plot.center().x() - 35.0, datetime.fromtimestamp((t_min + t_max) / 2.0).strftime(fmt), Qt.AlignmentFlag.AlignHCenter),
-            (plot.right() - 70.0, datetime.fromtimestamp(t_max).strftime(fmt), Qt.AlignmentFlag.AlignRight),
-        ]
+        tick_count = 4
         p.setPen(lbl_col)
         p.setFont(QFont("Microsoft YaHei UI", 9))
-        for lx, txt, align in t_labels:
-            p.drawText(QRectF(lx, plot.bottom() + 6.0, 70.0, 18.0), align | Qt.AlignmentFlag.AlignVCenter, txt)
+        for i in range(tick_count):
+            frac = i / float(tick_count - 1)
+            t_val = t_min + frac * (t_max - t_min)
+            tx = plot.left() + frac * plot.width()
+            align = (
+                Qt.AlignmentFlag.AlignLeft
+                if i == 0
+                else (Qt.AlignmentFlag.AlignRight if i == tick_count - 1 else Qt.AlignmentFlag.AlignHCenter)
+            )
+            box_x = tx if i == 0 else (tx - 66.0 if i == tick_count - 1 else tx - 33.0)
+            p.drawText(
+                QRectF(box_x, plot.bottom() + 7.0, 66.0, 18.0),
+                align | Qt.AlignmentFlag.AlignVCenter,
+                datetime.fromtimestamp(t_val).strftime(fmt),
+            )
+
+        # Small corner badge indicating actual recorded duration when sparse (< 30 min)
+        if span < 1800.0:
+            mins = max(1, int(round(span / 60.0)))
+            note = f"当前仅记录 {len(self._samples)} 条（覆盖约 {mins} 分钟）· 数据积累中"
+            p.setPen(lbl_col)
+            p.setFont(QFont("Microsoft YaHei UI", 9))
+            p.drawText(
+                QRectF(plot.left(), 4.0, plot.width(), 16.0),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                note,
+            )
 
         # Hover vertical cursor & readout tooltip
         if self._hover_idx is not None and 0 <= self._hover_idx < len(self._points):

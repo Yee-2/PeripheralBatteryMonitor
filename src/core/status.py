@@ -171,18 +171,19 @@ def format_voltage(voltage_mv: Optional[int]) -> str:
 
 
 def format_remaining_time(hours: Optional[float]) -> str:
-    """Format estimated remaining runtime in Chinese."""
+    """Format estimated remaining runtime without misleading false precision."""
     if hours is None or hours <= 0:
         return "数据积累中"
     if hours < 1.0:
-        mins = max(1, int(round(hours * 60)))
+        mins = max(5, int(round((hours * 60) / 5.0) * 5))
         return f"约 {mins} 分钟"
-    if hours < 48.0:
+    if hours < 2.0:
         h = int(hours)
-        m = int(round((hours - h) * 60))
-        if m == 60:
-            h += 1
-            m = 0
-        return f"约 {h} 小时 {m} 分钟" if m >= 5 else f"约 {h} 小时"
+        m = int(round(((hours - h) * 60) / 10.0) * 10)
+        if m >= 60:
+            return f"约 {h + 1} 小时"
+        return f"约 {h} 小时 {m} 分钟" if m >= 10 else f"约 {h} 小时"
+    if hours < 48.0:
+        return f"约 {int(round(hours))} 小时"
     days = hours / 24.0
     return f"约 {days:.1f} 天"

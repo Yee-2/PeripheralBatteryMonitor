@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 DARK_PALETTE: dict[str, str] = {
-    "bg": "#0B1120",
-    "surface": "#111827",
-    "card": "#162033",
-    "card_hover": "#1B2840",
-    "card_selected": "#1E2D47",
+    "bg": "#090E1A",
+    "surface": "#101726",
+    "card": "#172236",
+    "card_hover": "#1D2B44",
+    "card_selected": "#1F304D",
     "elevated": "#1E293B",
-    "input": "#0F172A",
-    "border": "#253349",
-    "border_strong": "#334155",
+    "input": "#0E1628",
+    "border": "#26354C",
+    "border_strong": "#374963",
     "accent": "#38BDF8",
     "accent_solid": "#0284C7",
     "text": "#F1F5F9",
     "text_secondary": "#CBD5E1",
-    "text_muted": "#94A3B8",
+    "text_muted": "#9AA8BE",
     "text_dim": "#64748B",
     "success": "#10B981",
     "warning": "#F59E0B",
@@ -25,21 +25,21 @@ DARK_PALETTE: dict[str, str] = {
 }
 
 LIGHT_PALETTE: dict[str, str] = {
-    "bg": "#F1F5F9",
+    "bg": "#EEF2F6",
     "surface": "#FFFFFF",
     "card": "#FFFFFF",
     "card_hover": "#F8FAFC",
     "card_selected": "#EFF6FF",
     "elevated": "#F8FAFC",
     "input": "#FFFFFF",
-    "border": "#E2E8F0",
-    "border_strong": "#CBD5E1",
+    "border": "#DCE4EE",
+    "border_strong": "#C3CFDE",
     "accent": "#0284C7",
     "accent_solid": "#0284C7",
     "text": "#0F172A",
     "text_secondary": "#334155",
-    "text_muted": "#64748B",
-    "text_dim": "#94A3B8",
+    "text_muted": "#475569",
+    "text_dim": "#64748B",
     "success": "#059669",
     "warning": "#D97706",
     "danger": "#DC2626",
@@ -58,7 +58,7 @@ QWidget {
     background-color: transparent;
 }
 QMainWindow, QDialog, QMessageBox {
-    background-color: #0B1120;
+    background-color: #090E1A;
 }
 QLabel {
     background-color: transparent;
@@ -605,17 +605,17 @@ QWidget {
     background-color: transparent;
 }
 QMainWindow, QDialog, QMessageBox {
-    background-color: #F1F5F9;
+    background-color: #EEF2F6;
 }
 QLabel {
     background-color: transparent;
 }
 QLabel[role="muted"] {
-    color: #64748B;
+    color: #475569;
     font-size: 11.5px;
 }
 QLabel[role="hint"] {
-    color: #64748B;
+    color: #475569;
     font-size: 11px;
 }
 QLabel[role="sectionTitle"] {

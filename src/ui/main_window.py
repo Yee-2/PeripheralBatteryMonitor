@@ -241,8 +241,8 @@ class MainWindow(QMainWindow):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._cards_host = QWidget()
         self._cards_layout = QVBoxLayout(self._cards_host)
-        self._cards_layout.setContentsMargins(0, 2, 4, 8)
-        self._cards_layout.setSpacing(9)
+        self._cards_layout.setContentsMargins(2, 2, 10, 10)
+        self._cards_layout.setSpacing(10)
         self._cards_layout.addStretch()
         scroll.setWidget(self._cards_host)
         left_layout.addWidget(scroll, stretch=1)
@@ -260,7 +260,7 @@ class MainWindow(QMainWindow):
 
         splitter.addWidget(left_pane)
         splitter.addWidget(self._control_panel)
-        splitter.setSizes([430, 570])
+        splitter.setSizes([460, 610])
         body_layout.addWidget(splitter)
         main_layout.addWidget(body_wrap, stretch=1)
 
@@ -317,14 +317,32 @@ class MainWindow(QMainWindow):
         visible = self._visible_devices()
         bat_devs = [d for d in visible if d.battery_percent is not None]
         chg_cnt = sum(1 for d in visible if d.status == BatteryStatus.CHARGING)
+        warn_cnt = sum(
+            1
+            for d in visible
+            if describe_device_battery(
+                d,
+                low_threshold=int(
+                    self._config.device_low_thresholds.get(
+                        d.device_id, self._config.low_battery_threshold
+                    )
+                ),
+            ).is_warning
+            or not d.is_online
+        )
         lowest_str = (
             f"{min(d.battery_percent for d in bat_devs if d.battery_percent is not None)}%"
             if bat_devs
             else "--"
         )
-        self._sum_count_lbl.setText(f"在线: {len(visible)} 台")
-        self._sum_lowest_lbl.setText(f"最低: {lowest_str}")
-        self._sum_charge_lbl.setText(f"充电中: {chg_cnt}")
+        self._sum_count_lbl.setText(f"在线 {len(visible)}")
+        self._sum_lowest_lbl.setText(f"最低 {lowest_str}")
+        if warn_cnt > 0:
+            self._sum_charge_lbl.setText(f"提醒 {warn_cnt}")
+            self._sum_charge_lbl.setStyleSheet("color: #F59E0B; font-weight: 700;")
+        else:
+            self._sum_charge_lbl.setText(f"充电 {chg_cnt}")
+            self._sum_charge_lbl.setStyleSheet("")
         self._subtitle_lbl.setText(
             f"已识别 {len(visible)} 台外设（{len(bat_devs)} 台支持实时电量） · 更新于 {updated_at.strftime('%H:%M:%S')}"
         )

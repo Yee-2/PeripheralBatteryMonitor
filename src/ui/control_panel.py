@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QGuiApplication
+from PyQt6.QtGui import QColor, QFontMetrics, QGuiApplication
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
@@ -301,9 +301,15 @@ class DeviceControlPanel(QWidget):
         hdr = QLabel("电量变化趋势与续航估算")
         hdr.setProperty("role", "sectionTitle")
         top_row.addWidget(hdr)
-        legend_lbl = QLabel("● 充电节点")
-        legend_lbl.setStyleSheet(f"color: {get_palette(self._config.theme)['warning']}; font-size: 11px; font-weight: 600; margin-left: 8px;")
-        top_row.addWidget(legend_lbl)
+        pal_h = get_palette(self._config.theme)
+        for txt, col_hex in (
+            ("● 放电", pal_h["accent"]),
+            ("● 充电", pal_h["warning"]),
+            ("┄ 休眠/断开", pal_h["text_muted"]),
+        ):
+            lg = QLabel(txt)
+            lg.setStyleSheet(f"color: {col_hex}; font-size: 10.5px; font-weight: 600; margin-left: 6px;")
+            top_row.addWidget(lg)
         top_row.addStretch()
 
         seg = QFrame()
@@ -410,49 +416,79 @@ class DeviceControlPanel(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page = QWidget()
-        lay = QVBoxLayout(page)
-        lay.setContentsMargins(0, 2, 2, 8)
-        lay.setSpacing(10)
+        self._info_layout = QVBoxLayout(page)
+        self._info_layout.setContentsMargins(0, 2, 6, 10)
+        self._info_layout.setSpacing(10)
 
-        sec = QFrame()
-        sec.setObjectName("ControlSection")
-        sl = QVBoxLayout(sec)
-        sl.setContentsMargins(16, 13, 16, 14)
-        sl.setSpacing(10)
-
-        hdr_row = QHBoxLayout()
-        hdr = QLabel("完整设备参数与识别信息")
+        hdr_bar = QHBoxLayout()
+        hdr = QLabel("设备详细档案")
         hdr.setProperty("role", "sectionTitle")
-        hdr_row.addWidget(hdr)
-        hdr_row.addStretch()
-        copy_btn = QPushButton("复制信息")
+        hdr_bar.addWidget(hdr)
+        hdr_bar.addStretch()
+        copy_btn = QPushButton("复制全部信息")
         copy_btn.setProperty("btnRole", "secondary")
         copy_btn.setFixedHeight(32)
         copy_btn.setIcon(render_ui_icon("copy", 14, get_palette(self._config.theme)["text_secondary"]))
         copy_btn.setIconSize(QSize(14, 14))
         copy_btn.clicked.connect(self._copy_device_info)
-        hdr_row.addWidget(copy_btn)
-        sl.addLayout(hdr_row)
+        hdr_bar.addWidget(copy_btn)
+        self._info_layout.addLayout(hdr_bar)
+
+        # Keep a consolidated QTableWidget attribute for API/test compatibility plus grouped sections
+        self._info_sections_host = QWidget()
+        self._info_sections_lay = QVBoxLayout(self._info_sections_host)
+        self._info_sections_lay.setContentsMargins(0, 0, 0, 0)
+        self._info_sections_lay.setSpacing(10)
+        self._info_layout.addWidget(self._info_sections_host)
 
         self._info_table = QTableWidget(0, 2)
-        self._info_table.setHorizontalHeaderLabels(["属性项", "当前值"])
-        self._info_table.verticalHeader().setVisible(False)
-        self._info_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self._info_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
-        self._info_table.setAlternatingRowColors(True)
-        self._info_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._info_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self._info_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self._info_table.verticalHeader().setDefaultSectionSize(28)
-        sl.addWidget(self._info_table)
-
-        lay.addWidget(sec)
-        lay.addStretch()
+        self._info_table.setVisible(False)
+        self._info_layout.addWidget(self._info_table)
+        self._info_layout.addStretch()
         scroll.setWidget(page)
         return scroll
 
+    def _make_info_group_card(self, title: str, rows: list[tuple[str, str]]) -> QFrame:
+        card = QFrame()
+        card.setObjectName("ControlSection")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(16, 12, 16, 12)
+        cl.setSpacing(8)
+
+        t_lbl = QLabel(title)
+        t_lbl.setProperty("role", "sectionTitle")
+        cl.addWidget(t_lbl)
+
+        table = QTableWidget(len(rows), 2)
+        table.horizontalHeader().setVisible(False)
+        table.verticalHeader().setVisible(False)
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        table.setAlternatingRowColors(True)
+        table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        table.verticalHeader().setDefaultSectionSize(30)
+
+        fm = QFontMetrics(table.font())
+        max_key_w = max((fm.horizontalAdvance(k) for k, _ in rows), default=80)
+        key_col_w = max(124, max_key_w + 32)
+        table.setColumnWidth(0, key_col_w)
+
+        for r_idx, (k, v) in enumerate(rows):
+            k_item = QTableWidgetItem(k)
+            k_item.setForeground(QColor(get_palette(self._config.theme)["text_muted"]))
+            v_item = QTableWidgetItem(v)
+            table.setItem(r_idx, 0, k_item)
+            table.setItem(r_idx, 1, v_item)
+
+        table.setFixedHeight(len(rows) * 30 + 4)
+        cl.addWidget(table)
+        return card
+
     def _refresh_info_view(self) -> None:
-        if not hasattr(self, "_info_table") or self._device is None:
+        if not hasattr(self, "_info_sections_lay") or self._device is None:
             return
         dev = self._device
         disp = describe_device_battery(dev, low_threshold=self._config.low_battery_threshold)
@@ -460,42 +496,72 @@ class DeviceControlPanel(QWidget):
         fw = dev.extra.get("firmware_version") or ""
         rssi = dev.extra.get("rssi")
 
-        rows: list[tuple[str, str]] = [
+        basic_rows: list[tuple[str, str]] = [
+            ("品牌厂商", dev.brand),
             ("设备原始名称", dev.name),
             ("自定义别名", custom_name or "未设置"),
-            ("品牌厂商", dev.brand),
             ("设备分类", dev.category.label),
+        ]
+        conn_rows: list[tuple[str, str]] = [
             ("连接方式", dev.connection.label),
             ("连接状态", "在线" if dev.is_online else ("休眠中" if disp.is_sleeping else "离线")),
-            ("电池显示", disp.primary_text),
-            ("电池状态", disp.status_text),
-            ("电池电压", format_voltage(dev.voltage_mv)),
             ("通信协议", dev.protocol or "未知"),
-            ("硬件标识", f"0x{dev.vid:04X} / 0x{dev.pid:04X}" if (dev.vid is not None and dev.pid is not None) else "未知"),
-            ("固件版本", str(fw) if fw else "设备未上报"),
-            ("蓝牙 MAC", dev.bt_address or "不适用"),
-            ("更新时间", dev.last_updated.strftime("%Y-%m-%d %H:%M:%S")),
-            ("设备唯一 ID", dev.device_id),
         ]
         if rssi is not None:
-            rows.insert(12, ("信号强度 RSSI", f"{rssi} dBm"))
+            conn_rows.append(("信号强度", f"{rssi} dBm"))
 
-        if self._history_store is not None and dev.battery_percent is not None:
+        eta_text = "数据积累中"
+        if dev.status.value == "wired_power":
+            eta_text = "有线供电"
+        elif self._history_store is not None and dev.battery_percent is not None:
             summary = self._history_store.summarize(
                 dev.device_id,
                 window_hours=24,
                 current_percent=dev.battery_percent,
                 current_status=dev.status,
             )
-            rows.insert(9, ("预计剩余续航", summary.estimated_text))
+            eta_text = summary.estimated_text
+        battery_rows: list[tuple[str, str]] = [
+            ("当前电量", disp.primary_text),
+            ("电池状态", disp.status_text),
+            ("电池电压", format_voltage(dev.voltage_mv)),
+            ("预计剩余续航", eta_text),
+            ("最近更新时间", dev.last_updated.strftime("%Y-%m-%d %H:%M:%S")),
+        ]
+        hw_rows: list[tuple[str, str]] = [
+            (
+                "VID / PID",
+                f"0x{dev.vid:04X} / 0x{dev.pid:04X}"
+                if (dev.vid is not None and dev.pid is not None)
+                else "未知",
+            ),
+            ("固件版本", str(fw) if fw else "设备未上报"),
+            ("蓝牙 MAC", dev.bt_address or "不适用"),
+            ("设备唯一 ID", dev.device_id),
+        ]
 
-        self._info_table.setRowCount(len(rows))
-        for r_idx, (k, v) in enumerate(rows):
+        # Clear old grouped cards immediately from widget tree before rebuilding
+        while self._info_sections_lay.count() > 0:
+            item = self._info_sections_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+        for title, rows in (
+            ("基本信息", basic_rows),
+            ("连接信息", conn_rows),
+            ("电池信息", battery_rows),
+            ("硬件信息（高级）", hw_rows),
+        ):
+            self._info_sections_lay.addWidget(self._make_info_group_card(title, rows))
+
+        # Keep hidden flat summary table synced for backwards compatibility & clipboard copy
+        all_rows = basic_rows + conn_rows + battery_rows + hw_rows
+        self._info_table.setRowCount(len(all_rows))
+        for r_idx, (k, v) in enumerate(all_rows):
             self._info_table.setItem(r_idx, 0, QTableWidgetItem(k))
             self._info_table.setItem(r_idx, 1, QTableWidgetItem(v))
-        self._info_table.resizeColumnToContents(0)
-        hdr_h = max(28, self._info_table.horizontalHeader().height())
-        self._info_table.setFixedHeight(hdr_h + len(rows) * 28 + 4)
 
     def _copy_device_info(self) -> None:
         if self._device is None:
