@@ -62,11 +62,12 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: "Peripheral Battery Monitor ${{ github.ref_name }} · 外设电量监控"
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          body_path: RELEASE_NOTES.md
           generate_release_notes: true
-          body: |
-            ### Windows 下载说明
-            - **安装版（推荐）**：下载 `PeripheralBatteryMonitor_Setup.exe` 双击直接安装，支持桌面快捷方式、开机自启与正规卸载。
-            - **免安装绿色版**：下载 `PeripheralBatteryMonitor_Portable_win64.zip` 解压后运行 `PeripheralBatteryMonitor.exe`。
           files: |
             dist/PeripheralBatteryMonitor_Setup.exe
             dist/PeripheralBatteryMonitor_Portable_win64.zip
