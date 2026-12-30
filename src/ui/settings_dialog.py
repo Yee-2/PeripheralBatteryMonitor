@@ -187,15 +187,36 @@ class SettingsDialog(QDialog):
         )
 
         self._theme_combo = NoWheelComboBox()
-        self._theme_combo.setMinimumWidth(210)
-        self._theme_combo.addItem("深色主题 (Glass Slate Dark)", "dark")
-        self._theme_combo.addItem("浅色主题 (Light Fluent)", "light")
-        self._theme_combo.setCurrentIndex(1 if self._config.theme == "light" else 0)
+        self._theme_combo.setMinimumWidth(220)
+        self._theme_combo.addItem("浅色主题 (Indigo Fluent Light)", "light")
+        self._theme_combo.addItem("深色主题 (Indigo Slate Dark)", "dark")
+        self._theme_combo.setCurrentIndex(1 if self._config.theme == "dark" else 0)
         gl.addWidget(
             _make_setting_card(
                 "界面外观主题",
-                "切换深色护眼或浅色通透 Fluent 桌面视觉风格",
+                "切换清新蓝紫浅色或深邃蓝紫深色桌面视觉风格",
                 self._theme_combo,
+            )
+        )
+
+        self._tray_display_combo = NoWheelComboBox()
+        self._tray_display_combo.setMinimumWidth(220)
+        for lbl, mode in (
+            ("智能模式（猫耳动态电量格）", "smart"),
+            ("纯数字模式（直接显示百分比）", "numeric"),
+            ("设备图标模式（鼠标/耳机/键盘）", "device"),
+            ("品牌图标模式（固定猫耳电池）", "brand"),
+        ):
+            self._tray_display_combo.addItem(lbl, mode)
+        td_idx = {"smart": 0, "numeric": 1, "device": 2, "brand": 3}.get(
+            self._config.tray_display_mode, 0
+        )
+        self._tray_display_combo.setCurrentIndex(td_idx)
+        gl.addWidget(
+            _make_setting_card(
+                "托盘图标显示模式",
+                "自定义 Windows 系统托盘区猫耳动态图标的表现形式，自动适配深浅任务栏",
+                self._tray_display_combo,
             )
         )
 
@@ -664,6 +685,7 @@ class SettingsDialog(QDialog):
         self._config.low_power_mode = bool(self._low_power_chk.isChecked())
         self._config.sanitize_diagnostics_export = bool(self._sanitize_diag_chk.isChecked())
         self._config.theme = str(self._theme_combo.currentData())
+        self._config.tray_display_mode = str(self._tray_display_combo.currentData())
         self._config.tray_mode = str(self._tray_mode_combo.currentData())
 
         self._config.floating_pet_enabled = bool(self._pet_enabled_chk.isChecked())

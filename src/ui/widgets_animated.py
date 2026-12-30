@@ -305,6 +305,123 @@ class NoWheelComboBox(QComboBox):
         p.end()
 
 
+class SegmentedBatteryIcon(QWidget):
+    """Crisp v3.2.0 segmented battery pill icon (4 bars / charging / wired plug / unknown / offline)."""
+
+    def __init__(
+        self,
+        width: int = 38,
+        height: int = 19,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self._percent: Optional[int] = None
+        self._status: BatteryStatus = BatteryStatus.UNKNOWN
+        self._is_online: bool = True
+        self._is_dark: bool = False
+        self.setFixedSize(width, height)
+
+    def set_theme(self, is_dark: bool) -> None:
+        if self._is_dark != is_dark:
+            self._is_dark = is_dark
+            self.update()
+
+    def set_state(
+        self,
+        percent: Optional[int],
+        status: BatteryStatus,
+        *,
+        is_online: bool = True,
+    ) -> None:
+        self._percent = percent
+        self._status = status
+        self._is_online = bool(is_online)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w = float(self.width())
+        h = float(self.height())
+        cap_w = max(2.2, w * 0.08)
+        body = QRectF(1.2, 1.8, w - cap_w - 3.0, h - 3.6)
+
+        if not self._is_online and self._status != BatteryStatus.SLEEPING:
+            col = QColor("#94A3B8")
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(col, 1.4))
+            p.drawRoundedRect(body, 4.0, 4.0)
+            c = body.center()
+            r = body.height() * 0.24
+            p.drawLine(QPointF(c.x() - r, c.y() - r), QPointF(c.x() + r, c.y() + r))
+            p.drawLine(QPointF(c.x() + r, c.y() - r), QPointF(c.x() - r, c.y() + r))
+            p.end()
+            return
+
+        if self._status == BatteryStatus.WIRED_POWER and self._percent is None:
+            pm = render_ui_pixmap("wired", max(12, int(round(h * 0.92))), QColor("#3B82F6"))
+            x = (w - pm.width() / pm.devicePixelRatio()) / 2.0
+            y = (h - pm.height() / pm.devicePixelRatio()) / 2.0
+            p.drawPixmap(int(x), int(y), pm)
+            p.end()
+            return
+
+        if self._percent is None:
+            col = QColor("#8B91B8")
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(col, 1.4))
+            p.drawRoundedRect(body, 4.0, 4.0)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(col))
+            p.drawRoundedRect(QRectF(body.center().x() - body.width() * 0.24, body.center().y() - 1.0, body.width() * 0.48, 2.0), 1.0, 1.0)
+            p.end()
+            return
+
+        col = battery_color(self._percent, self._status)
+        if self._status == BatteryStatus.CHARGING:
+            col = QColor("#F59E0B")
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(col, max(1.4, h * 0.085)))
+        p.drawRoundedRect(body, max(3.0, h * 0.22), max(3.0, h * 0.22))
+        cap = QRectF(body.right() + 1.0, body.center().y() - body.height() * 0.24, cap_w, body.height() * 0.48)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(col))
+        p.drawRoundedRect(cap, 1.0, 1.0)
+
+        bars_total = 4
+        if self._percent <= 0:
+            bars_filled = 0
+        elif self._percent <= 20:
+            bars_filled = 1
+        elif self._percent <= 50:
+            bars_filled = 2
+        elif self._percent <= 75:
+            bars_filled = 3
+        else:
+            bars_filled = 4
+
+        pad = max(2.2, h * 0.17)
+        gap = max(1.5, w * 0.04)
+        avail_w = body.width() - pad * 2 - gap * (bars_total - 1)
+        bw = max(2.0, avail_w / bars_total)
+        bh = max(4.0, body.height() - pad * 2)
+
+        for i in range(bars_total):
+            bx = body.left() + pad + i * (bw + gap)
+            r = QRectF(bx, body.top() + pad, bw, bh)
+            if i < bars_filled:
+                p.setBrush(QBrush(col))
+            else:
+                empty_col = QColor(col.red(), col.green(), col.blue(), 42 if not self._is_dark else 52)
+                p.setBrush(QBrush(empty_col))
+            p.drawRoundedRect(r, max(1.0, bw * 0.25), max(1.0, bw * 0.25))
+
+        if self._status == BatteryStatus.CHARGING:
+            bolt = render_ui_pixmap("bolt", max(10, int(round(h * 0.65))), QColor("#FFFFFF"))
+            p.drawPixmap(int(body.center().x() - h * 0.32), int(body.center().y() - h * 0.32), bolt)
+        p.end()
+
+
 class CircularBatteryGauge(QWidget):
     """60fps smooth animated circular battery arc gauge without flicker on identical-value refreshes."""
 
@@ -645,7 +762,7 @@ class AnimatedToggleSwitch(QCheckBox):
         fg = self.palette().color(self.foregroundRole())
         is_dark = fg.lightness() > 140
         off_col = QColor("#334155") if is_dark else QColor("#CBD5E1")
-        on_col = QColor("#0EA5E9")
+        on_col = QColor("#4645EB") if not self._is_dark else QColor("#6D6CFF")
         r = int(off_col.red() + (on_col.red() - off_col.red()) * self._offset)
         g = int(off_col.green() + (on_col.green() - off_col.green()) * self._offset)
         b = int(off_col.blue() + (on_col.blue() - off_col.blue()) * self._offset)

@@ -43,7 +43,7 @@ def _ensure_qapp() -> QApplication:
 
 
 def test_version_bumped_to_310() -> None:
-    assert __version__ == "3.1.0"
+    assert __version__ == "3.2.0"
 
 
 def test_unified_battery_status_truth_table() -> None:

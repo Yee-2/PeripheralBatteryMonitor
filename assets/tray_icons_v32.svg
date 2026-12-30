@@ -1,0 +1,19 @@
+﻿<svg xmlns="http://www.w3.org/2000/svg" width="880" height="260" viewBox="0 0 880 260">
+<defs>
+<g id="cat"><path d="M1.5 7V2Q1.5 1 2.5 1.5L6 4H10L13.5 1.5Q14.5 1 14.5 2V7Q16.5 15 11 15H5Q-.5 15 1.5 7Z" fill="currentColor"/><rect x="3" y="6" width="10" height="7" rx="2" fill="#121934"/></g>
+<g id="row">
+<g transform="translate(0)"><use href="#cat"/><path d="M5 8h2v3H5zM8 8h3v3H8z" fill="#42F1BB"/></g>
+<g transform="translate(24)"><use href="#cat"/><rect x="5" y="8" width="2" height="3" fill="#FF776C"/></g>
+<g transform="translate(48)"><use href="#cat"/><path d="M8 5H11L9 8H12L6 14L7 10H4Z" fill="#FFDA68"/></g>
+<g transform="translate(72)"><use href="#cat"/><path d="M5 9H11V11H5Z" fill="#D5D8F7"/></g>
+<g transform="translate(96)"><use href="#cat"/><path d="M6 7.5L10 11.5M10 7.5L6 11.5" stroke="#CBD0E2" stroke-width="1.6"/></g>
+<g transform="translate(120)"><use href="#cat"/><path d="M6 6V9M10 6V9M8 10V13" stroke="#81CFFF" stroke-width="2"/><path d="M4 8H12Q12 11 8 11T4 8" fill="#81CFFF"/></g>
+</g></defs>
+<rect width="880" height="130" fill="#F2F4FB"/><rect y="130" width="880" height="130" fill="#161B2A"/>
+<use href="#row" transform="translate(60 10) scale(5)" color="#4645EB"/>
+<use href="#row" transform="translate(60 140) scale(5)" color="#F2F3FF"/>
+<g text-anchor="middle" font-family="Microsoft YaHei UI,sans-serif" font-size="16"><g id="labels" fill="currentColor"><text x="100" y="111">正常</text><text x="220" y="111">低电</text><text x="340" y="111">充电</text><text x="460" y="111">未知</text><text x="580" y="111">离线</text><text x="700" y="111">有线</text></g><use href="#labels" y="130" color="white"/></g>
+<use href="#row" transform="translate(786 23) scale(.6)" color="#4645EB"/>
+<use href="#cat" transform="translate(813 51)" color="#4645EB"/><path d="M818 59h6v3h-6z" fill="#42F1BB"/>
+<use href="#cat" transform="translate(813 181)" color="#F2F3FF"/><path d="M818 189h6v3h-6z" fill="#42F1BB"/>
+</svg>

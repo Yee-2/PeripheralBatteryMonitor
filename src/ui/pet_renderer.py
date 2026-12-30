@@ -16,11 +16,27 @@ from PyQt6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QRadialGradient,
 )
 
 from src.models import BatteryStatus, DeviceCategory
-from src.ui.icons import battery_color, draw_category_pixmap, render_ui_pixmap
+from src.ui.icons import _resolve_icon_asset, battery_color, draw_category_pixmap, render_ui_pixmap
+
+_PORCELAIN_CAT_PIXMAP: Optional[QPixmap] = None
+
+
+def _get_porcelain_cat_pixmap() -> Optional[QPixmap]:
+    global _PORCELAIN_CAT_PIXMAP
+    if _PORCELAIN_CAT_PIXMAP is not None and not _PORCELAIN_CAT_PIXMAP.isNull():
+        return _PORCELAIN_CAT_PIXMAP
+    asset = _resolve_icon_asset("assets/pet_cat_v32.png")
+    if asset is not None:
+        pm = QPixmap(str(asset))
+        if not pm.isNull():
+            _PORCELAIN_CAT_PIXMAP = pm
+            return pm
+    return None
 
 
 class PetMood(str, Enum):
@@ -117,8 +133,172 @@ def _badge_icon_color(b: "PetDeviceBadge", is_dark: bool) -> QColor:
     return QColor("#F8FAFC") if is_dark else QColor("#1E293B")
 
 
+def _draw_porcelain_cat_pet(p: QPainter, rect: QRectF, state: PetRenderState) -> bool:
+    """Render the official v3.2.0 white porcelain cat PNG with live belly battery & face mood."""
+    cat_pm = _get_porcelain_cat_pixmap()
+    if cat_pm is None:
+        return False
+
+    p.save()
+    p.setOpacity(max(0.35, min(1.0, float(state.opacity))))
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+
+    # Fit square cat cleanly inside rect with gentle breathing/bounce offset
+    side = min(rect.width(), rect.height())
+    bob = math.sin(state.phase * 2.0) * (side * 0.018)
+    if state.mood == PetMood.BOUNCING:
+        bob -= abs(math.sin(state.phase * 6.0)) * (side * 0.045)
+    elif state.mood == PetMood.DRAGGING:
+        bob -= side * 0.025
+    elif state.mood == PetMood.SLEEPING:
+        bob = math.sin(state.phase) * (side * 0.008)
+    elif state.hovered:
+        bob -= side * 0.015
+
+    draw_side = side * (1.03 if state.hovered else 1.0)
+    cx = rect.center().x()
+    cy = rect.center().y() + bob
+    target = QRectF(cx - draw_side / 2.0, cy - draw_side / 2.0, draw_side, draw_side)
+
+    # Soft subtle ground shadow
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(QColor(17, 21, 45, 38 if not state.is_dark_theme else 85)))
+    p.drawEllipse(QRectF(cx - draw_side * 0.30, target.bottom() - draw_side * 0.08, draw_side * 0.60, draw_side * 0.07))
+
+    # Draw crisp transparent porcelain cat artwork
+    p.drawPixmap(target, cat_pm, QRectF(cat_pm.rect()))
+
+    # Dynamic face visor mood overlays (normal/happy/charging keeps the gorgeous default porcelain smile!)
+    visor_cx = target.left() + draw_side * 0.50 + state.gaze_x * draw_side * 0.02
+    visor_cy = target.top() + draw_side * 0.44 + state.gaze_y * draw_side * 0.015
+    if state.mood == PetMood.SLEEPING or state.blink_factor > 0.5:
+        # Soft per-eye cover matching the deep navy visor tone (no harsh rectangle seam)
+        p.setBrush(QBrush(QColor(30, 34, 72, 245)))
+        p.setPen(Qt.PenStyle.NoPen)
+        for side_x in (-1, 1):
+            ex_c = target.left() + draw_side * (0.50 + side_x * 0.125)
+            ey_c = target.top() + draw_side * 0.425
+            p.drawEllipse(QRectF(ex_c - draw_side * 0.068, ey_c - draw_side * 0.068, draw_side * 0.136, draw_side * 0.136))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor("#C8AAFF"), max(1.8, draw_side * 0.022), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for side_x in (-1, 1):
+            ex_c = target.left() + draw_side * (0.50 + side_x * 0.125)
+            ey_c = target.top() + draw_side * 0.425
+            eye_r = QRectF(
+                ex_c - draw_side * 0.052,
+                ey_c - draw_side * 0.030,
+                draw_side * 0.104,
+                draw_side * 0.062,
+            )
+            p.drawArc(eye_r, 195 * 16, 150 * 16)
+        if state.mood == PetMood.SLEEPING:
+            p.setPen(QColor("#7E84A8") if not state.is_dark_theme else QColor("#D5D8F7"))
+            p.setFont(QFont("Microsoft YaHei UI", max(7, int(draw_side * 0.088)), QFont.Weight.Bold))
+            p.drawText(QPointF(target.right() - draw_side * 0.21, target.top() + draw_side * 0.23), "Z")
+    elif state.mood == PetMood.LOW_BATTERY:
+        # Subtle worried slanted brows
+        p.setPen(QPen(QColor("#FF776C"), max(1.8, draw_side * 0.020), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(
+            QPointF(visor_cx - draw_side * 0.18, visor_cy - draw_side * 0.06),
+            QPointF(visor_cx - draw_side * 0.08, visor_cy - draw_side * 0.095),
+        )
+        p.drawLine(
+            QPointF(visor_cx + draw_side * 0.18, visor_cy - draw_side * 0.06),
+            QPointF(visor_cx + draw_side * 0.08, visor_cy - draw_side * 0.095),
+        )
+    elif state.mood == PetMood.OFFLINE:
+        p.setBrush(QBrush(QColor(30, 34, 72, 235)))
+        p.setPen(Qt.PenStyle.NoPen)
+        for side_x in (-1, 1):
+            ex_c = target.left() + draw_side * (0.50 + side_x * 0.125)
+            ey_c = target.top() + draw_side * 0.425
+            p.drawEllipse(QRectF(ex_c - draw_side * 0.068, ey_c - draw_side * 0.068, draw_side * 0.136, draw_side * 0.136))
+        p.setPen(QPen(QColor("#9EA5C4"), max(2.0, draw_side * 0.024), Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        for side_x in (-1, 1):
+            ex_c = target.left() + draw_side * (0.50 + side_x * 0.125)
+            ey_c = target.top() + draw_side * 0.425
+            p.drawLine(QPointF(ex_c - draw_side * 0.042, ey_c), QPointF(ex_c + draw_side * 0.042, ey_c))
+    elif state.mood == PetMood.CHARGING:
+        _draw_lightning(p, target.right() - draw_side * 0.16, target.top() + draw_side * 0.22, draw_side * 0.15, QColor("#FFDA68"), QColor("#121934"))
+
+    # Dynamic battery readout centered cleanly inside the paw-safe belly pill (x: 0.275..0.725, y: 0.655..0.835)
+    belly = QRectF(
+        target.left() + draw_side * 0.285,
+        target.top() + draw_side * 0.665,
+        draw_side * 0.430,
+        draw_side * 0.165,
+    )
+    pct = state.lowest_percent
+    if state.mood == PetMood.OFFLINE:
+        accent = QColor("#CBD0E2")
+        txt = "离线"
+    elif state.mood == PetMood.SLEEPING and pct is None:
+        accent = QColor("#94A3B8")
+        txt = "休眠"
+    elif state.mood == PetMood.CHARGING and pct is not None:
+        accent = QColor("#FFDA68")
+        txt = f"{pct}%"
+    elif pct is not None and pct <= 20:
+        accent = QColor("#FF776C")
+        txt = f"{pct}%"
+    elif pct is not None and pct <= 50:
+        accent = QColor("#FFA838")
+        txt = f"{pct}%"
+    elif pct is not None:
+        accent = QColor("#42F1BB")
+        txt = f"{pct}%"
+    else:
+        accent = QColor("#D5D8F7")
+        txt = state.summary_text if state.summary_text else "--"
+
+    # Compute exact compact icon + text widths so nothing ever clips or overlaps
+    b_h = belly.height() * 0.56
+    b_w = b_h * 1.42
+    cap_w = max(1.4, b_h * 0.16)
+    gap = belly.width() * 0.08
+
+    f_px = max(7, int(round(belly.height() * (0.44 if len(txt) >= 4 else 0.52))))
+    p.setFont(QFont("Microsoft YaHei UI", f_px, QFont.Weight.Bold))
+    fm = p.fontMetrics()
+    text_w = float(fm.horizontalAdvance(txt))
+    group_w = b_w + cap_w + gap + text_w
+    start_x = belly.center().x() - group_w / 2.0
+
+    by = belly.center().y() - b_h / 2.0
+    bat_rect = QRectF(start_x, by, b_w, b_h)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(accent, max(1.1, draw_side * 0.011)))
+    p.drawRoundedRect(bat_rect, b_h * 0.22, b_h * 0.22)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QBrush(accent))
+    p.drawRoundedRect(QRectF(bat_rect.right() + 0.8, by + b_h * 0.28, cap_w, b_h * 0.44), 0.9, 0.9)
+
+    if state.mood == PetMood.CHARGING:
+        _draw_lightning(p, bat_rect.center().x(), bat_rect.center().y(), b_h * 0.72, accent, QColor("#121934"))
+    elif pct is not None and state.mood != PetMood.OFFLINE:
+        bars = 3 if pct >= 70 else (2 if pct >= 35 else 1)
+        pad_b = max(1.3, b_h * 0.17)
+        slot_w = (bat_rect.width() - pad_b * 2 - 2 * pad_b * 0.52) / 3.0
+        for i in range(bars):
+            rx = bat_rect.left() + pad_b + i * (slot_w + pad_b * 0.52)
+            p.drawRoundedRect(QRectF(rx, bat_rect.top() + pad_b, max(1.2, slot_w), bat_rect.height() - 2 * pad_b), 0.8, 0.8)
+    else:
+        p.drawRoundedRect(QRectF(bat_rect.left() + b_w * 0.22, bat_rect.center().y() - 0.9, b_w * 0.56, 1.8), 0.9, 0.9)
+
+    txt_rect = QRectF(bat_rect.right() + cap_w + gap, belly.top(), text_w + 4.0, belly.height())
+    p.setPen(QColor("#F8FAFC") if state.mood != PetMood.LOW_BATTERY else QColor("#FFA49C"))
+    p.drawText(txt_rect, int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft), txt)
+
+    p.restore()
+    return True
+
+
 def draw_cyber_pet(p: QPainter, rect: QRectF, state: PetRenderState) -> None:
-    """Render the cyber-cat on top and a multi-device battery panel (one row per wireless device) below."""
+    """Render the v3.2.0 white porcelain cat pet (falls back to vector cat if asset missing)."""
+    if _draw_porcelain_cat_pet(p, rect, state):
+        return
     p.save()
     p.setOpacity(max(0.35, min(1.0, float(state.opacity))))
     p.setRenderHint(QPainter.RenderHint.Antialiasing)

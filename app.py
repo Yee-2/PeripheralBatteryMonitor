@@ -148,9 +148,12 @@ class AppController(QObject):
 
         self.tray.toggle_window_requested.connect(self.window.toggle_visibility)
         self.tray.show_window_requested.connect(self.window.show_and_activate)
+        self.tray.device_selected.connect(self.window.select_device_and_show)
         self.tray.refresh_requested.connect(self.request_refresh.emit)
         self.tray.settings_requested.connect(self.open_settings)
         self.tray.floating_pet_toggled.connect(self._on_floating_pet_toggled)
+        self.tray.theme_toggle_requested.connect(self._on_theme_toggle)
+        self.tray.tray_display_mode_changed.connect(self._on_tray_display_mode_changed)
         self.tray.auto_start_toggled.connect(self._on_auto_start_toggled)
         self.tray.pin_device_requested.connect(self._on_tray_pin_clicked)
         self.tray.quit_requested.connect(self._request_quit)
@@ -308,6 +311,17 @@ class AppController(QObject):
             "已切换为浅色主题" if self.config.theme == "light" else "已切换为深色主题",
             ok=True,
         )
+
+    def _on_tray_display_mode_changed(self, mode: str) -> None:
+        self.config.tray_display_mode = mode
+        self._apply_config(self.config)
+        label_map = {
+            "smart": "智能模式",
+            "numeric": "纯数字模式",
+            "device": "设备图标模式",
+            "brand": "品牌图标模式",
+        }
+        self.window.show_toast(f"托盘图标已切换为：{label_map.get(mode, mode)}", ok=True)
 
     def _on_pin_toggled(self, device_id: str, checked: bool) -> None:
         if checked:

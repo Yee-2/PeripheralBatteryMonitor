@@ -11,28 +11,48 @@ from PyQt6.QtSvg import QSvgRenderer
 
 from src.models import BatteryStatus, ConnectionType, DeviceCategory
 
+APP_ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+_APP_ICON_ASSET_REL = "assets/app_icon_v32.png"
+
+
+def is_light_taskbar() -> bool:
+    """Detect Windows light vs dark taskbar so tray cat-ear silhouette stays crisp."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            0,
+            winreg.KEY_READ,
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "SystemUsesLightTheme")
+            return int(val) == 1
+    except Exception:
+        return False
+
 
 def battery_color(percent: Optional[int], status: BatteryStatus) -> QColor:
     if status == BatteryStatus.WIRED_POWER:
-        return QColor("#0EA5E9")
+        return QColor("#3B82F6")
     if status == BatteryStatus.SLEEPING:
         return QColor("#94A3B8")
     if percent is None:
-        return QColor("#64748B")
+        return QColor("#8B91B8")
     if status == BatteryStatus.FULL:
-        return QColor("#10B981")
-    if percent == 0 or percent <= 15:
-        return QColor("#EF4444")
-    if percent <= 35:
+        return QColor("#18C98D")
+    if percent == 0 or percent <= 20:
+        return QColor("#F05252")
+    if percent <= 45:
         return QColor("#F59E0B")
-    return QColor("#10B981")
+    return QColor("#18C98D")
 
 
 def connection_color(conn: ConnectionType) -> QColor:
     return {
-        ConnectionType.BLUETOOTH: QColor("#3B82F6"),
-        ConnectionType.WIRELESS_24G: QColor("#8B5CF6"),
-        ConnectionType.WIRED: QColor("#0EA5E9"),
+        ConnectionType.BLUETOOTH: QColor("#4645EB"),
+        ConnectionType.WIRELESS_24G: QColor("#6366F1"),
+        ConnectionType.WIRED: QColor("#3B82F6"),
     }.get(conn, QColor("#64748B"))
 
 
@@ -345,17 +365,220 @@ def draw_category_pixmap(
     return pm
 
 
+def _resolve_icon_asset(rel_path: str) -> Optional[Path]:
+    import sys
+
+    candidates: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / rel_path)
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "_internal" / rel_path)
+        candidates.append(exe_dir / rel_path)
+    candidates.append(Path(__file__).resolve().parent.parent.parent / rel_path)
+    for p in candidates:
+        if p.exists():
+            return p
+    return None
+
+
+def _build_cat_ear_tray_svg(
+    percent: Optional[int],
+    status: BatteryStatus,
+    *,
+    is_online: bool = True,
+    light_taskbar: bool = False,
+) -> str:
+    """Build exact 16x16 grid SVG matching PBM-Tray-v32.svg for razor-sharp 16px/20px rendering."""
+    shell = "#4645EB" if light_taskbar else "#F2F3FF"
+    inner_bg = "#121934"
+
+    if not is_online:
+        # Offline: crisp muted X inside cat-ear housing
+        glyph = '<path d="M6 7.5L10 11.5M10 7.5L6 11.5" stroke="#CBD0E2" stroke-width="1.6" stroke-linecap="round"/>'
+    elif status == BatteryStatus.CHARGING:
+        # Charging: bright yellow lightning bolt
+        glyph = '<path d="M8.2 5.2H11L9 8.2H12L6.2 13.8L7.2 9.8H4.4Z" fill="#FFDA68"/>'
+    elif status == BatteryStatus.WIRED_POWER and percent is None:
+        # Wired power: sky-blue plug
+        glyph = (
+            '<path d="M6 6.2V9M10 6.2V9M8 10.6V13" stroke="#81CFFF" stroke-width="1.6" stroke-linecap="round"/>'
+            '<path d="M4.2 8.2H11.8Q11.8 11.2 8 11.2T4.2 8.2Z" fill="#81CFFF"/>'
+        )
+    elif percent is None:
+        # Unknown battery: clean horizontal dash
+        glyph = '<rect x="4.8" y="8.6" width="6.4" height="2" rx="1" fill="#D5D8F7"/>'
+    elif status == BatteryStatus.SLEEPING:
+        # Sleeping: muted dash + tiny bar hint
+        glyph = '<rect x="4.8" y="8.8" width="6.4" height="1.8" rx="0.9" fill="#94A3B8"/>'
+    elif percent <= 20:
+        # Low battery: coral red 1 bar
+        glyph = '<rect x="4.8" y="7.8" width="2.2" height="3.4" rx="0.5" fill="#FF776C"/>'
+    elif percent <= 50:
+        # Medium battery: warm amber bars
+        glyph = (
+            '<rect x="4.8" y="7.8" width="2.0" height="3.4" rx="0.5" fill="#FFA838"/>'
+            '<rect x="7.4" y="7.8" width="2.0" height="3.4" rx="0.5" fill="#FFA838"/>'
+        )
+    elif percent >= 80:
+        # Healthy high battery: mint green full bars
+        glyph = (
+            '<rect x="4.6" y="7.8" width="1.9" height="3.4" rx="0.4" fill="#42F1BB"/>'
+            '<rect x="7.0" y="7.8" width="1.9" height="3.4" rx="0.4" fill="#42F1BB"/>'
+            '<rect x="9.4" y="7.8" width="1.9" height="3.4" rx="0.4" fill="#42F1BB"/>'
+        )
+    else:
+        # Normal battery (51..79%): mint green 2 bars
+        glyph = (
+            '<rect x="4.8" y="7.8" width="2.5" height="3.4" rx="0.5" fill="#42F1BB"/>'
+            '<rect x="8.1" y="7.8" width="2.5" height="3.4" rx="0.5" fill="#42F1BB"/>'
+        )
+
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
+        f'<path d="M1.5 7V2Q1.5 1 2.5 1.5L6 4H10L13.5 1.5Q14.5 1 14.5 2V7Q16.5 15 11 15H5Q-.5 15 1.5 7Z" fill="{shell}"/>'
+        f'<rect x="2.8" y="5.8" width="10.4" height="7.4" rx="2" fill="{inner_bg}"/>'
+        f'{glyph}'
+        '</svg>'
+    )
+
+
+def render_tray_pixmap(
+    percent: Optional[int],
+    status: BatteryStatus = BatteryStatus.UNKNOWN,
+    *,
+    size: int = 64,
+    display_mode: str = "smart",
+    category: Optional[DeviceCategory] = None,
+    is_online: bool = True,
+    light_taskbar: Optional[bool] = None,
+) -> QPixmap:
+    """Render a crisp tray pixmap across 4 display modes and 6 dynamic battery states."""
+    use_light = is_light_taskbar() if light_taskbar is None else bool(light_taskbar)
+
+    if display_mode == "brand":
+        return create_app_pixmap(size)
+
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+
+    if display_mode == "numeric":
+        bg = QColor("#FFFFFF") if use_light else QColor("#121934")
+        bd = QColor("#4645EB") if use_light else QColor("#5B5BFF")
+        fg = QColor("#11152D") if use_light else QColor("#F2F3FF")
+        accent = battery_color(percent, status) if is_online else QColor("#94A3B8")
+        s = float(size)
+        pad = max(1.0, s * 0.05)
+        p.setBrush(QBrush(bg))
+        p.setPen(QPen(bd, max(1.5, s * 0.055)))
+        p.drawRoundedRect(QRectF(pad, pad, s - 2 * pad, s - 2 * pad), s * 0.22, s * 0.22)
+
+        if not is_online:
+            txt = "×"
+        elif status == BatteryStatus.WIRED_POWER and percent is None:
+            txt = "U"
+        elif percent is None:
+            txt = "--"
+        elif percent >= 100:
+            txt = "99" if size <= 20 else "100"
+        else:
+            txt = f"{max(0, min(99, int(percent)))}"
+
+        fsize = max(8, int(round(s * (0.46 if len(txt) <= 2 else 0.36))))
+        p.setFont(QFont("Microsoft YaHei UI", fsize, QFont.Weight.Bold))
+        p.setPen(fg)
+        p.drawText(QRectF(0, -s * 0.04, s, s * 0.86), Qt.AlignmentFlag.AlignCenter, txt)
+
+        # Bottom thin status strip
+        bar_h = max(2.0, s * 0.13)
+        bar_w = s * 0.72
+        ratio = 0.0 if (percent is None or not is_online) else max(0.14, min(1.0, percent / 100.0))
+        if status == BatteryStatus.WIRED_POWER:
+            ratio = 1.0
+        bx = (s - bar_w) / 2.0
+        by = s - bar_h - max(2.0, s * 0.10)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QBrush(QColor("#CBD5E1") if use_light else QColor("#2A3050")))
+        p.drawRoundedRect(QRectF(bx, by, bar_w, bar_h), bar_h / 2.0, bar_h / 2.0)
+        if ratio > 0:
+            p.setBrush(QBrush(accent))
+            p.drawRoundedRect(QRectF(bx, by, bar_w * ratio, bar_h), bar_h / 2.0, bar_h / 2.0)
+        p.end()
+        return pm
+
+    if display_mode == "device" and category is not None:
+        shell = "#1E2240" if use_light else "#F2F3FF"
+        dot_col = battery_color(percent, status) if is_online else QColor("#94A3B8")
+        icon_pm = draw_category_pixmap(category, max(12, int(round(size * 0.82))), QColor(shell))
+        p.drawPixmap(
+            QRectF(size * 0.06, size * 0.04, size * 0.82, size * 0.82),
+            icon_pm,
+            QRectF(icon_pm.rect()),
+        )
+        # Status dot badge on bottom-right
+        d_sz = max(5.0, size * 0.34)
+        d_rect = QRectF(size - d_sz - size * 0.03, size - d_sz - size * 0.03, d_sz, d_sz)
+        p.setBrush(QBrush(dot_col))
+        p.setPen(QPen(QColor("#FFFFFF") if use_light else QColor("#121934"), max(1.0, size * 0.05)))
+        p.drawEllipse(d_rect)
+        p.end()
+        return pm
+
+    # Default "smart" mode: exact v3.2.0 cat-ear dynamic SVG icon!
+    svg = _build_cat_ear_tray_svg(
+        percent,
+        status,
+        is_online=is_online,
+        light_taskbar=use_light,
+    )
+    renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+    renderer.render(p, QRectF(0, 0, float(size), float(size)))
+    p.end()
+    return pm
+
+
 def create_tray_icon(
     percent: Optional[int],
     status: BatteryStatus = BatteryStatus.UNKNOWN,
+    *,
+    display_mode: str = "smart",
+    category: Optional[DeviceCategory] = None,
+    is_online: bool = True,
+    light_taskbar: Optional[bool] = None,
 ) -> QIcon:
-    """Create a crisp 64x64 dynamic system tray icon showing percentage & color bar (cached)."""
-    key = (percent, status.value if hasattr(status, "value") else str(status))
+    """Create a multi-size crisp dynamic system tray icon (16/20/24/32/48px, cached)."""
+    use_light = is_light_taskbar() if light_taskbar is None else bool(light_taskbar)
+    cat_key = category.value if category is not None else ""
+    key = (
+        percent,
+        status.value if hasattr(status, "value") else str(status),
+        display_mode,
+        cat_key,
+        bool(is_online),
+        use_light,
+    )
     cached = _TRAY_ICON_CACHE.get(key)
     if cached is not None:
         return cached
-    icon = _render_tray_icon(percent, status)
-    if len(_TRAY_ICON_CACHE) >= 32:
+
+    icon = QIcon()
+    for sz in (16, 20, 24, 32, 48):
+        icon.addPixmap(
+            render_tray_pixmap(
+                percent,
+                status,
+                size=sz,
+                display_mode=display_mode,
+                category=category,
+                is_online=is_online,
+                light_taskbar=use_light,
+            )
+        )
+    if len(_TRAY_ICON_CACHE) >= 64:
         _TRAY_ICON_CACHE.pop(next(iter(_TRAY_ICON_CACHE)))
     _TRAY_ICON_CACHE[key] = icon
     return icon
@@ -363,98 +586,44 @@ def create_tray_icon(
 
 _TRAY_ICON_CACHE: dict[tuple, QIcon] = {}
 _APP_ICON_CACHE: Optional[QIcon] = None
-
-
-def _render_tray_icon(percent: Optional[int], status: BatteryStatus) -> QIcon:
-    size = 64
-    pm = QPixmap(size, size)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-
-    accent = battery_color(percent, status)
-
-    bg_rect = QRectF(3, 3, size - 6, size - 6)
-    p.setBrush(QBrush(QColor("#0F172A")))
-    p.setPen(QPen(QColor("#334155"), 2.5))
-    p.drawRoundedRect(bg_rect, 13, 13)
-
-    track_rect = QRectF(10, 47, 44, 8)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(QBrush(QColor("#1E293B")))
-    p.drawRoundedRect(track_rect, 4, 4)
-
-    fill_ratio = 1.0 if percent is None else max(0.08, min(1.0, percent / 100.0))
-    fill_rect = QRectF(10, 47, 44 * fill_ratio, 8)
-    p.setBrush(QBrush(accent))
-    p.drawRoundedRect(fill_rect, 4, 4)
-
-    text = "--" if percent is None else ("100" if percent >= 100 else f"{percent}")
-    font = QFont("Microsoft YaHei UI", 22 if len(text) <= 2 else 17, QFont.Weight.Bold)
-    p.setFont(font)
-    p.setPen(QColor("#F8FAFC"))
-    text_rect = QRectF(4, 7, size - 8, 38)
-    p.drawText(text_rect, Qt.AlignmentFlag.AlignCenter, text)
-
-    if status == BatteryStatus.CHARGING:
-        bolt = QPainterPath()
-        bolt.moveTo(52, 6)
-        bolt.lineTo(44, 17)
-        bolt.lineTo(50, 17)
-        bolt.lineTo(46, 28)
-        bolt.lineTo(57, 15)
-        bolt.lineTo(51, 15)
-        bolt.closeSubpath()
-        p.setBrush(QBrush(QColor("#FACC15")))
-        p.setPen(QPen(QColor("#0F172A"), 1.2))
-        p.drawPath(bolt)
-
-    p.end()
-    return QIcon(pm)
+_APP_PIXMAP_CACHE: dict[int, QPixmap] = {}
 
 
 def create_app_pixmap(size: int = 256) -> QPixmap:
-    """Create the main application icon pixmap."""
-    pm = QPixmap(size, size)
+    """Load the official v3.2.0 blue-purple cat-ear battery icon PNG (cached, vector fallback)."""
+    sz = max(1, int(size))
+    cached = _APP_PIXMAP_CACHE.get(sz)
+    if cached is not None and not cached.isNull():
+        return cached
+
+    asset_path = _resolve_icon_asset(_APP_ICON_ASSET_REL)
+    if asset_path is not None:
+        raw = QPixmap(str(asset_path))
+        if not raw.isNull():
+            scaled = raw.scaled(
+                sz,
+                sz,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            _APP_PIXMAP_CACHE[sz] = scaled
+            return scaled
+
+    # Fallback vector cat-ear battery icon matching the v3.2.0 blue-purple identity
+    pm = QPixmap(sz, sz)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-    s = float(size)
-    bg = QRectF(s * 0.06, s * 0.06, s * 0.88, s * 0.88)
-    p.setBrush(QBrush(QColor("#0F172A")))
-    p.setPen(QPen(QColor("#38BDF8"), max(2.0, s * 0.035)))
-    p.drawRoundedRect(bg, s * 0.22, s * 0.22)
-
-    bat = QRectF(s * 0.21, s * 0.30, s * 0.52, s * 0.40)
-    p.setBrush(QBrush(QColor("#1E293B")))
-    p.setPen(QPen(QColor("#E2E8F0"), max(2.0, s * 0.035)))
-    p.drawRoundedRect(bat, s * 0.07, s * 0.07)
-
-    tip = QRectF(s * 0.74, s * 0.42, s * 0.07, s * 0.16)
-    p.setBrush(QBrush(QColor("#E2E8F0")))
+    s = float(sz)
+    bg = QRectF(s * 0.04, s * 0.04, s * 0.92, s * 0.92)
+    p.setBrush(QBrush(QColor("#3E32EB")))
     p.setPen(Qt.PenStyle.NoPen)
-    p.drawRoundedRect(tip, s * 0.025, s * 0.025)
-
-    p.setBrush(QBrush(QColor("#10B981")))
-    p.drawRoundedRect(QRectF(s * 0.26, s * 0.36, s * 0.19, s * 0.28), s * 0.03, s * 0.03)
-    p.setBrush(QBrush(QColor("#38BDF8")))
-    p.drawRoundedRect(QRectF(s * 0.48, s * 0.36, s * 0.19, s * 0.28), s * 0.03, s * 0.03)
-
-    bolt = QPainterPath()
-    bolt.moveTo(s * 0.54, s * 0.17)
-    bolt.lineTo(s * 0.41, s * 0.49)
-    bolt.lineTo(s * 0.51, s * 0.49)
-    bolt.lineTo(s * 0.45, s * 0.82)
-    bolt.lineTo(s * 0.63, s * 0.45)
-    bolt.lineTo(s * 0.52, s * 0.45)
-    bolt.closeSubpath()
-    p.setBrush(QBrush(QColor("#FACC15")))
-    p.setPen(QPen(QColor("#0F172A"), max(1.0, s * 0.02)))
-    p.drawPath(bolt)
-
+    p.drawRoundedRect(bg, s * 0.24, s * 0.24)
+    svg = _build_cat_ear_tray_svg(100, BatteryStatus.FULL, is_online=True, light_taskbar=False)
+    renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
+    renderer.render(p, QRectF(s * 0.12, s * 0.12, s * 0.76, s * 0.76))
     p.end()
+    _APP_PIXMAP_CACHE[sz] = pm
     return pm
 
 
@@ -462,30 +631,41 @@ def create_app_icon() -> QIcon:
     global _APP_ICON_CACHE
     if _APP_ICON_CACHE is None:
         icon = QIcon()
-        for sz in (16, 24, 32, 48):
+        for sz in APP_ICON_SIZES:
             icon.addPixmap(create_app_pixmap(sz))
         _APP_ICON_CACHE = icon
     return _APP_ICON_CACHE
 
 
 def generate_app_ico(output_path: Path) -> Path:
-    """Render a multi-resolution Windows .ico file using QPainter + Pillow."""
+    """Build multi-resolution Windows .ico (16..256px) directly from the v3.2.0 cat-ear PNG."""
     from io import BytesIO
 
     from PIL import Image
 
+    asset_path = _resolve_icon_asset(_APP_ICON_ASSET_REL)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    if asset_path is not None:
+        img = Image.open(asset_path).convert("RGBA")
+        img.save(
+            output_path,
+            format="ICO",
+            sizes=[(sz, sz) for sz in APP_ICON_SIZES],
+        )
+        return output_path
+
+    # Fallback if PNG asset missing
     pm = create_app_pixmap(256)
     qbuf = QBuffer()
     qbuf.open(QIODevice.OpenModeFlag.WriteOnly)
     pm.save(qbuf, "PNG")
     raw_png = bytes(qbuf.data())
     qbuf.close()
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     img = Image.open(BytesIO(raw_png)).convert("RGBA")
     img.save(
         output_path,
         format="ICO",
-        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+        sizes=[(sz, sz) for sz in APP_ICON_SIZES],
     )
     return output_path

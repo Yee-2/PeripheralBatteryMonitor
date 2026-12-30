@@ -73,8 +73,9 @@ class AppConfig:
     show_wired_without_battery: bool = True
     low_power_mode: bool = False
     sanitize_diagnostics_export: bool = True
-    theme: str = "dark"  # "dark" | "light"
+    theme: str = "light"  # "light" | "dark" (v3.2.0 defaults to crisp Indigo-Light matching design spec)
     tray_mode: str = "lowest"  # "lowest" | "pinned"
+    tray_display_mode: str = "smart"  # "smart" | "numeric" | "device" | "brand"
     pinned_device_id: str = ""
     custom_names: dict[str, str] = field(default_factory=dict)
     custom_icons: dict[str, str] = field(default_factory=dict)
@@ -109,9 +110,11 @@ class AppConfig:
         self.low_power_mode = bool(self.low_power_mode)
         self.sanitize_diagnostics_export = bool(self.sanitize_diagnostics_export)
         if self.theme not in ("dark", "light"):
-            self.theme = "dark"
+            self.theme = "light"
         if self.tray_mode not in ("lowest", "pinned"):
             self.tray_mode = "lowest"
+        if self.tray_display_mode not in ("smart", "numeric", "device", "brand"):
+            self.tray_display_mode = "smart"
         if not isinstance(self.custom_names, dict):
             self.custom_names = {}
         if not isinstance(self.custom_icons, dict):

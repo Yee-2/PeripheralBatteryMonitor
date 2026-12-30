@@ -1,4 +1,4 @@
-"""Dual-pane interactive peripheral battery monitor & control dashboard with zero-flicker diff rendering."""
+"""v3.2.0 Indigo-Blue sidebar + main control pane peripheral battery monitor window."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from src.config import AppConfig
 from src.controls.models import ControlResult, DeviceParam
 from src.core.history import BatteryHistoryStore
 from src.core.status import describe_device_battery
-from src.models import BatteryStatus, ConnectionType, DeviceCategory, DeviceInfo
+from src.models import BatteryStatus, DeviceCategory, DeviceInfo
 from src.ui.control_panel import DeviceControlPanel
 from src.ui.device_card import DeviceCard
 from src.ui.icons import create_app_icon, create_app_pixmap, render_ui_icon
@@ -79,10 +79,10 @@ class MainWindow(QMainWindow):
         self._is_scanning = False
         self._pending_after_save: Optional[Callable[[], None]] = None
 
-        self.setWindowTitle("外设电量监控 · Peripheral Battery Monitor v3.1.0")
+        self.setWindowTitle("外设电量监控 · Peripheral Battery Monitor v3.2.0")
         self.setWindowIcon(create_app_icon())
-        self.resize(1040, 710)
-        self.setMinimumSize(860, 580)
+        self.resize(1080, 720)
+        self.setMinimumSize(880, 590)
 
         self._build_ui()
         self._refresh_toolbar_icons()
@@ -90,39 +90,143 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
-        main_layout = QVBoxLayout(central)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
+        outer = QHBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # Top Hero Bar
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setHandleWidth(1)
+        splitter.setChildrenCollapsible(False)
+
+        # ── Left Sidebar Pane (#EEF0FA light / #141729 dark) ──
+        sidebar = QFrame()
+        sidebar.setObjectName("SidebarPane")
+        sidebar.setMinimumWidth(286)
+        sidebar.setMaximumWidth(420)
+        sl = QVBoxLayout(sidebar)
+        sl.setContentsMargins(14, 16, 14, 14)
+        sl.setSpacing(10)
+
+        # Brand identity header
+        brand_row = QHBoxLayout()
+        brand_row.setSpacing(9)
+        logo = QLabel()
+        logo.setPixmap(create_app_pixmap(30))
+        logo.setFixedSize(30, 30)
+        brand_row.addWidget(logo)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(1)
+        t_line = QHBoxLayout()
+        t_line.setSpacing(6)
+        title_lbl = QLabel("外设电量监控")
+        title_lbl.setObjectName("AppTitle")
+        self._pulse_dot = LivePulseDot(10)
+        self._pulse_dot.setToolTip("实时后台监控运行中")
+        t_line.addWidget(title_lbl)
+        t_line.addWidget(self._pulse_dot)
+        t_line.addStretch()
+        title_col.addLayout(t_line)
+
+        self._subtitle_lbl = QLabel("正在扫描已连接的外设...")
+        self._subtitle_lbl.setObjectName("SubtitleLabel")
+        title_col.addWidget(self._subtitle_lbl)
+        brand_row.addLayout(title_col, stretch=1)
+        sl.addLayout(brand_row)
+
+        # Section heading
+        sec_hdr = QHBoxLayout()
+        sec_hdr.setContentsMargins(2, 4, 2, 0)
+        my_dev_lbl = QLabel("我的设备")
+        my_dev_lbl.setProperty("role", "sidebarTitle")
+        sec_hdr.addWidget(my_dev_lbl)
+        sec_hdr.addStretch()
+        sl.addLayout(sec_hdr)
+
+        # Category filter track
+        filter_track = QFrame()
+        filter_track.setObjectName("FilterTrack")
+        filter_row = QHBoxLayout(filter_track)
+        filter_row.setContentsMargins(3, 3, 3, 3)
+        filter_row.setSpacing(2)
+        self._filter_buttons: dict[Optional[DeviceCategory], QPushButton] = {}
+        self._filter_icon_names = {
+            None: "all_devices",
+            DeviceCategory.MOUSE: "mouse",
+            DeviceCategory.HEADSET: "headset",
+            DeviceCategory.KEYBOARD: "keyboard",
+        }
+        for cat, label in (
+            (None, "全部"),
+            (DeviceCategory.MOUSE, "鼠标"),
+            (DeviceCategory.HEADSET, "耳机"),
+            (DeviceCategory.KEYBOARD, "键盘"),
+        ):
+            btn = QPushButton(label)
+            btn.setProperty("filterTab", True)
+            btn.setCheckable(True)
+            btn.setChecked(cat is None)
+            btn.setIconSize(QSize(13, 13))
+            btn.clicked.connect(lambda _chk, c=cat: self._set_filter(c))
+            filter_row.addWidget(btn)
+            self._filter_buttons[cat] = btn
+        sl.addWidget(filter_track)
+
+        # Compact search input
+        self._search_input = QLineEdit()
+        self._search_input.setPlaceholderText("搜索设备名称、品牌或协议...")
+        self._search_input.setClearButtonEnabled(True)
+        self._search_input.setFixedHeight(32)
+        self._search_input.textChanged.connect(self._on_search_changed)
+        sl.addWidget(self._search_input)
+
+        # Scrollable device cards
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._cards_host = QWidget()
+        self._cards_layout = QVBoxLayout(self._cards_host)
+        self._cards_layout.setContentsMargins(1, 2, 6, 8)
+        self._cards_layout.setSpacing(8)
+        self._cards_layout.addStretch()
+        scroll.setWidget(self._cards_host)
+        sl.addWidget(scroll, stretch=1)
+
+        # Bottom-docked Desktop Pet toggle card (matching PBM-UI-v32 layout)
+        pet_dock = QFrame()
+        pet_dock.setObjectName("PetDockCard")
+        pdl = QHBoxLayout(pet_dock)
+        pdl.setContentsMargins(10, 6, 10, 6)
+        pdl.setSpacing(8)
+
+        self._pet_btn = QPushButton("桌宠")
+        self._pet_btn.setProperty("btnRole", "ghost")
+        self._pet_btn.setCheckable(True)
+        self._pet_btn.setChecked(self._config.floating_pet_enabled)
+        self._pet_btn.setFixedHeight(40)
+        self._pet_btn.setIconSize(QSize(16, 16))
+        self._pet_btn.setToolTip("开启/关闭白瓷猫桌面宠物；关闭后不显示任何桌面悬浮内容")
+        self._pet_btn.clicked.connect(self.floating_pet_toggled.emit)
+        pdl.addWidget(self._pet_btn, stretch=1)
+
+        self._pet_state_lbl = QLabel("已开启" if self._config.floating_pet_enabled else "已关闭")
+        self._pet_state_lbl.setProperty("role", "muted")
+        pdl.addWidget(self._pet_state_lbl)
+        sl.addWidget(pet_dock)
+
+        # ── Right Main Pane (#FFFFFF light / #191C32 dark) ──
+        main_pane = QFrame()
+        main_pane.setObjectName("MainPane")
+        ml = QVBoxLayout(main_pane)
+        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setSpacing(0)
+
+        # Slim top utility bar
         top_bar = QFrame()
         top_bar.setObjectName("TopBar")
         top_layout = QHBoxLayout(top_bar)
-        top_layout.setContentsMargins(18, 11, 18, 11)
-        top_layout.setSpacing(10)
-
-        logo = QLabel()
-        logo.setPixmap(create_app_pixmap(34))
-        logo.setFixedSize(34, 34)
-        top_layout.addWidget(logo)
-
-        title_col = QVBoxLayout()
-        title_col.setSpacing(2)
-        title_row = QHBoxLayout()
-        title_row.setSpacing(7)
-        title_lbl = QLabel("外设电量监控")
-        title_lbl.setObjectName("AppTitle")
-        self._pulse_dot = LivePulseDot(11)
-        self._pulse_dot.setToolTip("实时后台监控运行中")
-        title_row.addWidget(title_lbl)
-        title_row.addWidget(self._pulse_dot)
-        title_row.addStretch()
-        title_col.addLayout(title_row)
-
-        self._subtitle_lbl = QLabel("正在扫描已连接的蓝牙 / 2.4G / 有线外设...")
-        self._subtitle_lbl.setObjectName("SubtitleLabel")
-        title_col.addWidget(self._subtitle_lbl)
-        top_layout.addLayout(title_col, stretch=1)
+        top_layout.setContentsMargins(20, 10, 20, 10)
+        top_layout.setSpacing(8)
 
         # Overview summary pill
         self._summary_pill = QFrame()
@@ -130,26 +234,16 @@ class MainWindow(QMainWindow):
         sp_layout = QHBoxLayout(self._summary_pill)
         sp_layout.setContentsMargins(12, 6, 12, 6)
         sp_layout.setSpacing(12)
-        self._sum_count_lbl = QLabel("在线: 0")
-        self._sum_lowest_lbl = QLabel("最低: --")
-        self._sum_charge_lbl = QLabel("充电中: 0")
+        self._sum_count_lbl = QLabel("在线 0")
+        self._sum_lowest_lbl = QLabel("最低 --")
+        self._sum_charge_lbl = QLabel("充电 0")
         for lbl in (self._sum_count_lbl, self._sum_lowest_lbl, self._sum_charge_lbl):
             lbl.setProperty("role", "summaryItem")
             sp_layout.addWidget(lbl)
         top_layout.addWidget(self._summary_pill)
+        top_layout.addStretch()
 
-        # Floating pet toggle button
-        self._pet_btn = QPushButton("桌宠")
-        self._pet_btn.setProperty("btnRole", "ghost")
-        self._pet_btn.setCheckable(True)
-        self._pet_btn.setChecked(self._config.floating_pet_enabled)
-        self._pet_btn.setFixedHeight(40)
-        self._pet_btn.setIconSize(QSize(16, 16))
-        self._pet_btn.setToolTip("开启/关闭桌宠；关闭后不显示任何桌面悬浮内容")
-        self._pet_btn.clicked.connect(self.floating_pet_toggled.emit)
-        top_layout.addWidget(self._pet_btn)
-
-        # Theme quick toggle button
+        # Theme quick toggle
         self._theme_btn = QPushButton("")
         self._theme_btn.setProperty("btnRole", "icon")
         self._theme_btn.setFixedSize(40, 40)
@@ -161,7 +255,7 @@ class MainWindow(QMainWindow):
         # Primary refresh button
         self._refresh_btn = QPushButton("立即刷新")
         self._refresh_btn.setObjectName("PrimaryButton")
-        self._refresh_btn.setMinimumWidth(96)
+        self._refresh_btn.setMinimumWidth(98)
         self._refresh_btn.setFixedHeight(40)
         self._refresh_btn.setIconSize(QSize(16, 16))
         self._refresh_btn.clicked.connect(self.refresh_requested.emit)
@@ -183,71 +277,14 @@ class MainWindow(QMainWindow):
         self._hide_btn.clicked.connect(self.hide_to_tray)
         top_layout.addWidget(self._hide_btn)
 
-        main_layout.addWidget(top_bar)
+        ml.addWidget(top_bar)
 
-        # Dual-pane splitter body
-        body_wrap = QWidget()
-        body_layout = QHBoxLayout(body_wrap)
-        body_layout.setContentsMargins(14, 12, 14, 14)
-        body_layout.setSpacing(14)
+        # Right control panel workspace
+        panel_wrap = QWidget()
+        pwl = QVBoxLayout(panel_wrap)
+        pwl.setContentsMargins(20, 14, 20, 16)
+        pwl.setSpacing(0)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setHandleWidth(8)
-        splitter.setChildrenCollapsible(False)
-
-        # Left pane: filter pills + scrollable device cards
-        left_pane = QWidget()
-        left_layout = QVBoxLayout(left_pane)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(8)
-
-        filter_track = QFrame()
-        filter_track.setObjectName("FilterTrack")
-        filter_row = QHBoxLayout(filter_track)
-        filter_row.setContentsMargins(3, 3, 3, 3)
-        filter_row.setSpacing(3)
-        self._filter_buttons: dict[Optional[DeviceCategory], QPushButton] = {}
-        self._filter_icon_names = {
-            None: "all_devices",
-            DeviceCategory.MOUSE: "mouse",
-            DeviceCategory.HEADSET: "headset",
-            DeviceCategory.KEYBOARD: "keyboard",
-        }
-        for cat, label in (
-            (None, "全部"),
-            (DeviceCategory.MOUSE, "鼠标"),
-            (DeviceCategory.HEADSET, "耳机"),
-            (DeviceCategory.KEYBOARD, "键盘"),
-        ):
-            btn = QPushButton(label)
-            btn.setProperty("filterTab", True)
-            btn.setCheckable(True)
-            btn.setChecked(cat is None)
-            btn.setIconSize(QSize(14, 14))
-            btn.clicked.connect(lambda _chk, c=cat: self._set_filter(c))
-            filter_row.addWidget(btn)
-            self._filter_buttons[cat] = btn
-        left_layout.addWidget(filter_track)
-
-        self._search_input = QLineEdit()
-        self._search_input.setPlaceholderText("搜索设备名称、品牌或协议...")
-        self._search_input.setClearButtonEnabled(True)
-        self._search_input.setFixedHeight(32)
-        self._search_input.textChanged.connect(self._on_search_changed)
-        left_layout.addWidget(self._search_input)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._cards_host = QWidget()
-        self._cards_layout = QVBoxLayout(self._cards_host)
-        self._cards_layout.setContentsMargins(2, 2, 10, 10)
-        self._cards_layout.setSpacing(10)
-        self._cards_layout.addStretch()
-        scroll.setWidget(self._cards_host)
-        left_layout.addWidget(scroll, stretch=1)
-
-        # Right pane: DeviceControlPanel
         self._control_panel = DeviceControlPanel(self._config, history_store=self._history_store)
         self._control_panel.param_apply_requested.connect(self.param_apply_requested.emit)
         self._control_panel.params_save_requested.connect(self.params_save_requested.emit)
@@ -257,21 +294,27 @@ class MainWindow(QMainWindow):
         self._control_panel.change_icon_requested.connect(self._prompt_change_icon)
         self._control_panel.reset_icon_requested.connect(self.reset_icon_requested.emit)
         self._control_panel.device_threshold_changed.connect(self.device_threshold_changed.emit)
+        pwl.addWidget(self._control_panel, stretch=1)
+        ml.addWidget(panel_wrap, stretch=1)
 
-        splitter.addWidget(left_pane)
-        splitter.addWidget(self._control_panel)
-        splitter.setSizes([460, 610])
-        body_layout.addWidget(splitter)
-        main_layout.addWidget(body_wrap, stretch=1)
+        splitter.addWidget(sidebar)
+        splitter.addWidget(main_pane)
+        splitter.setSizes([348, 752])
+        outer.addWidget(splitter)
 
-        # Floating bottom toast overlay
         self._toast = AnimatedToast(central)
 
     def _refresh_toolbar_icons(self) -> None:
         pal = get_palette(self._config.theme)
         ic_sec = pal["text_secondary"]
-        pet_col = pal["accent"] if self._config.floating_pet_enabled else ic_sec
+        pet_on = self._config.floating_pet_enabled
+        pet_col = pal["accent"] if pet_on else ic_sec
         self._pet_btn.setIcon(render_ui_icon("pet", 16, pet_col))
+        if hasattr(self, "_pet_state_lbl"):
+            self._pet_state_lbl.setText("已开启" if pet_on else "已关闭")
+            self._pet_state_lbl.setStyleSheet(
+                f"font-size: 11px; font-weight: 600; color: {pal['accent'] if pet_on else pal['text_muted']};"
+            )
 
         theme_icon = "theme_light" if self._config.theme == "dark" else "theme_dark"
         self._theme_btn.setIcon(render_ui_icon(theme_icon, 16, ic_sec))
@@ -284,7 +327,7 @@ class MainWindow(QMainWindow):
                 ic_col = "#FFFFFF" if self._config.theme == "dark" else pal["accent"]
             else:
                 ic_col = pal["text_muted"]
-            btn.setIcon(render_ui_icon(self._filter_icon_names[cat], 14, ic_col))
+            btn.setIcon(render_ui_icon(self._filter_icon_names[cat], 13, ic_col))
 
     def _on_search_changed(self, text: str) -> None:
         self._search_query = text.strip().lower()
@@ -337,14 +380,15 @@ class MainWindow(QMainWindow):
         )
         self._sum_count_lbl.setText(f"在线 {len(visible)}")
         self._sum_lowest_lbl.setText(f"最低 {lowest_str}")
+        pal = get_palette(self._config.theme)
         if warn_cnt > 0:
             self._sum_charge_lbl.setText(f"提醒 {warn_cnt}")
-            self._sum_charge_lbl.setStyleSheet("color: #F59E0B; font-weight: 700;")
+            self._sum_charge_lbl.setStyleSheet(f"color: {pal['warning']}; font-weight: 700;")
         else:
             self._sum_charge_lbl.setText(f"充电 {chg_cnt}")
             self._sum_charge_lbl.setStyleSheet("")
         self._subtitle_lbl.setText(
-            f"已识别 {len(visible)} 台外设（{len(bat_devs)} 台支持实时电量） · 更新于 {updated_at.strftime('%H:%M:%S')}"
+            f"监控中 · {len(visible)} 台外设 · {updated_at.strftime('%H:%M:%S')}"
         )
 
         visible_ids = [d.device_id for d in visible]
@@ -432,7 +476,6 @@ class MainWindow(QMainWindow):
                 for d in items
                 if not (d.battery_percent is None and d.status == BatteryStatus.WIRED_POWER)
             ]
-        # Sort: favorites first -> explicit custom order -> original backend order
         fav_set = set(self._config.favorite_device_ids)
         order_map = {did: idx for idx, did in enumerate(self._config.device_order)}
         items.sort(
@@ -450,7 +493,6 @@ class MainWindow(QMainWindow):
             self._empty_card = None
 
     def _ensure_tail_stretch(self) -> None:
-        # Remove any existing stretch items and ensure a single stretch at the end
         for i in range(self._cards_layout.count() - 1, -1, -1):
             item = self._cards_layout.itemAt(i)
             if item is not None and item.widget() is None:
@@ -474,7 +516,7 @@ class MainWindow(QMainWindow):
             DeviceCategory.KEYBOARD: "键盘",
         }
         for cat, btn in self._filter_buttons.items():
-            btn.setText(f"{labels[cat]} ({counts[cat]})")
+            btn.setText(f"{labels[cat]} {counts[cat]}")
 
         filtered = (
             visible
@@ -502,13 +544,13 @@ class MainWindow(QMainWindow):
                 empty = QFrame()
                 empty.setObjectName("EmptyCard")
                 el = QVBoxLayout(empty)
-                el.setContentsMargins(20, 36, 20, 36)
+                el.setContentsMargins(18, 32, 18, 32)
                 el.setSpacing(8)
                 t1 = QLabel("未找到匹配的外设设备")
                 t1.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                t1.setStyleSheet("font-size: 14px; font-weight: 700;")
+                t1.setStyleSheet("font-size: 13.5px; font-weight: 700;")
                 t2 = QLabel(
-                    "请确保无线鼠标/耳机/键盘已开启电源、2.4GHz 接收器已插入，或蓝牙已完成配对连接。"
+                    "请确保无线鼠标/耳机/键盘已开启电源、2.4GHz 接收器已插入，或蓝牙已完成配对。"
                 )
                 t2.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 t2.setWordWrap(True)
@@ -525,14 +567,12 @@ class MainWindow(QMainWindow):
         target_ids = [d.device_id for d in filtered]
         target_set = set(target_ids)
 
-        # Remove cards no longer present in filtered list
         for did in list(self._cards.keys()):
             if did not in target_set:
                 card = self._cards.pop(did)
                 self._cards_layout.removeWidget(card)
                 card.deleteLater()
 
-        # Update existing cards in place or insert newly connected cards
         for idx, dev in enumerate(filtered):
             display_name = self._config.custom_names.get(dev.device_id, dev.name)
             custom_ico = self._config.custom_icons.get(dev.device_id, "")
@@ -577,7 +617,7 @@ class MainWindow(QMainWindow):
                     low_threshold=low_thresh,
                     theme=self._config.theme,
                     animate_entrance=is_new,
-                    entrance_delay_ms=min(idx * 40, 200),
+                    entrance_delay_ms=min(idx * 40, 180),
                 )
                 card.selected.connect(self._on_card_selected)
                 card.pin_toggled.connect(self.pin_toggled.emit)

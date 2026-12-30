@@ -29,15 +29,15 @@ from src.controls.models import ControlResult, DeviceParam, ParamType
 from src.core.history import BatteryHistoryStore
 from src.core.status import describe_device_battery, format_voltage
 from src.models import DeviceCategory, DeviceInfo
-from src.ui.brand_assets import get_brand_logo_pixmap
+from src.ui.brand_assets import get_brand_logo_pixmap, get_device_visual_pixmap
 from src.ui.history_chart import BatteryHistoryChart
-from src.ui.icons import connection_color, render_ui_icon, render_ui_pixmap
+from src.ui.icons import battery_color, connection_color, render_ui_icon, render_ui_pixmap
 from src.ui.theme import get_palette
 from src.ui.widgets_animated import (
     AnimatedToggleSwitch,
-    CircularBatteryGauge,
     NoWheelSlider,
     NoWheelSpinBox,
+    SegmentedBatteryIcon,
 )
 
 
@@ -91,15 +91,18 @@ class DeviceControlPanel(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(10)
 
-        # Header summary card
+        # Hero device header card (v3.2.0 Indigo-Blue layout)
         self._header_card = QFrame()
-        self._header_card.setObjectName("DetailHeaderCard")
+        self._header_card.setObjectName("HeroDeviceCard")
         hl = QHBoxLayout(self._header_card)
-        hl.setContentsMargins(16, 14, 16, 14)
-        hl.setSpacing(14)
+        hl.setContentsMargins(18, 16, 18, 16)
+        hl.setSpacing(16)
 
-        self._gauge = CircularBatteryGauge(size=96, stroke_width=8.0)
-        hl.addWidget(self._gauge)
+        self._hero_art = QLabel()
+        self._hero_art.setObjectName("DeviceArtBox")
+        self._hero_art.setFixedSize(76, 76)
+        self._hero_art.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hl.addWidget(self._hero_art)
 
         info_col = QVBoxLayout()
         info_col.setSpacing(6)
@@ -107,15 +110,17 @@ class DeviceControlPanel(QWidget):
         top_name_row = QHBoxLayout()
         top_name_row.setSpacing(8)
         self._art_lbl = QLabel()
-        self._art_lbl.setFixedSize(20, 20)
+        self._art_lbl.setFixedSize(18, 18)
+        self._art_lbl.setVisible(False)
         top_name_row.addWidget(self._art_lbl)
 
         self._name_lbl = QLabel("请选择左侧外设")
-        self._name_lbl.setStyleSheet("font-size: 16px; font-weight: 700;")
+        self._name_lbl.setStyleSheet("font-size: 19px; font-weight: 800;")
         top_name_row.addWidget(self._name_lbl, stretch=1)
 
         self._brand_ico_lbl = QLabel()
-        self._brand_ico_lbl.setFixedSize(24, 24)
+        self._brand_ico_lbl.setFixedSize(22, 22)
+        self._brand_ico_lbl.setVisible(False)
         top_name_row.addWidget(self._brand_ico_lbl)
         info_col.addLayout(top_name_row)
 
@@ -168,6 +173,27 @@ class DeviceControlPanel(QWidget):
         info_col.addLayout(action_row)
 
         hl.addLayout(info_col, stretch=1)
+
+        # Right hero battery readout matching PBM-UI-v32
+        bat_col = QVBoxLayout()
+        bat_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        bat_col.setSpacing(5)
+        self._hero_pct_lbl = QLabel("--")
+        self._hero_pct_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
+        bat_col.addWidget(self._hero_pct_lbl)
+
+        seg_row = QHBoxLayout()
+        seg_row.setAlignment(Qt.AlignmentFlag.AlignRight)
+        seg_row.setSpacing(6)
+        self._hero_seg_icon = SegmentedBatteryIcon(width=46, height=22)
+        seg_row.addWidget(self._hero_seg_icon)
+        bat_col.addLayout(seg_row)
+
+        self._hero_status_lbl = QLabel("")
+        self._hero_status_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
+        bat_col.addWidget(self._hero_status_lbl)
+
+        hl.addLayout(bat_col)
         root.addWidget(self._header_card)
 
         # Sub-tab navigation bar (Controls | Battery History | Device Info)
@@ -223,30 +249,31 @@ class DeviceControlPanel(QWidget):
 
         root.addWidget(self._stack, stretch=1)
 
-        # Sticky bottom action footer (outside QScrollArea)
+        # Sticky auto-hidden action footer (only visible when dirty, loading, or saving)
         self._footer = QFrame()
         self._footer.setObjectName("StickyActionFooter")
         self._footer.setProperty("dirty", "false")
         fl = QHBoxLayout(self._footer)
-        fl.setContentsMargins(14, 10, 14, 10)
+        fl.setContentsMargins(16, 10, 14, 10)
         fl.setSpacing(10)
 
-        self._dirty_status_lbl = QLabel("当前设置已与设备同步")
+        self._dirty_status_lbl = QLabel("已与设备同步")
         self._dirty_status_lbl.setProperty("role", "muted")
         fl.addWidget(self._dirty_status_lbl, stretch=1)
 
-        self._discard_btn = QPushButton("撤销更改")
+        self._discard_btn = QPushButton("撤销")
         self._discard_btn.setProperty("btnRole", "secondary")
         self._discard_btn.setIconSize(QSize(16, 16))
         self._discard_btn.clicked.connect(self.discard_changes)
         fl.addWidget(self._discard_btn)
 
-        self._save_btn = QPushButton("保存并应用")
+        self._save_btn = QPushButton("保存更改")
         self._save_btn.setObjectName("PrimaryButton")
         self._save_btn.setIconSize(QSize(16, 16))
         self._save_btn.clicked.connect(self.save_changes)
         fl.addWidget(self._save_btn)
 
+        self._footer.hide()
         root.addWidget(self._footer)
         self._refresh_action_icons()
         self._set_empty_state()
@@ -281,9 +308,9 @@ class DeviceControlPanel(QWidget):
             self._refresh_history_view()
         elif index == 2:
             self._refresh_info_view()
-        # Keep sticky save bar visible when on Controls tab (or if there are unsaved changes)
+        # Auto-hide footer when clean and idle
         if self._device is not None:
-            self._footer.setVisible(index == 0 or self.has_unsaved_changes())
+            self._footer.setVisible(self.has_unsaved_changes() or self._loading or self._saving)
 
     def _build_history_page(self) -> QWidget:
         page = QWidget()
@@ -701,14 +728,40 @@ class DeviceControlPanel(QWidget):
         self._body_layout.addStretch()
 
     def _update_header(self, dev: DeviceInfo, animate_gauge: bool = True) -> None:
+        del animate_gauge
         self._header_card.show()
         self._subtab_bar.show()
-        self._footer.setVisible(self._stack.currentIndex() == 0 or self.has_unsaved_changes())
-        is_dark = self._config.theme != "light"
+        self._footer.setVisible(self.has_unsaved_changes() or self._loading or self._saving)
+        is_dark = self._config.theme == "dark"
         pal = get_palette(self._config.theme)
+        disp = describe_device_battery(dev, low_threshold=self._config.low_battery_threshold)
+        accent = (
+            QColor(pal["danger"])
+            if disp.is_warning
+            else (
+                QColor(pal["text_muted"])
+                if (disp.is_unknown or disp.is_offline)
+                else battery_color(dev.battery_percent, dev.status)
+            )
+        )
 
-        self._gauge.set_theme(is_dark)
-        self._gauge.set_state(dev.battery_percent, dev.status, animate=animate_gauge)
+        custom_ico = self._config.custom_icons.get(dev.device_id, "")
+        self._hero_art.setPixmap(
+            get_device_visual_pixmap(dev, size=62, custom_icon_path=custom_ico, is_dark=is_dark)
+        )
+
+        self._hero_pct_lbl.setText(disp.primary_text)
+        pct_sz = 32 if disp.show_bar else (18 if len(disp.primary_text) >= 4 else 22)
+        self._hero_pct_lbl.setStyleSheet(
+            f"font-size: {pct_sz}px; font-weight: 800; color: {accent.name()};"
+        )
+        self._hero_seg_icon.set_theme(is_dark)
+        self._hero_seg_icon.set_state(dev.battery_percent, dev.status, is_online=dev.is_online)
+        self._hero_seg_icon.setVisible(not disp.is_unknown)
+        self._hero_status_lbl.setText(disp.status_text)
+        self._hero_status_lbl.setStyleSheet(
+            f"font-size: 11.5px; font-weight: 600; color: {accent.name()};"
+        )
 
         display_name = self._config.custom_names.get(dev.device_id, dev.name)
         self._name_lbl.setText(display_name)
@@ -717,8 +770,8 @@ class DeviceControlPanel(QWidget):
             DeviceCategory.HEADSET: "headset",
             DeviceCategory.KEYBOARD: "keyboard",
         }.get(dev.category, "all_devices")
-        self._art_lbl.setPixmap(render_ui_pixmap(cat_icon, 20, pal["accent"]))
-        self._brand_ico_lbl.setPixmap(get_brand_logo_pixmap(dev.brand, size=24))
+        self._art_lbl.setPixmap(render_ui_pixmap(cat_icon, 18, pal["accent"]))
+        self._brand_ico_lbl.setPixmap(get_brand_logo_pixmap(dev.brand, size=22))
 
         self._brand_badge.setText(dev.brand)
         ccol = connection_color(dev.connection)
@@ -836,7 +889,8 @@ class DeviceControlPanel(QWidget):
             return
         dirty_cnt = len(self.dirty_changes())
         is_dirty = dirty_cnt > 0
-        self._footer.setVisible(self._stack.currentIndex() == 0 or is_dirty)
+        should_show = is_dirty or self._loading or self._saving
+        self._footer.setVisible(should_show)
 
         if self._footer.property("dirty") != ("true" if is_dirty else "false"):
             self._footer.setProperty("dirty", "true" if is_dirty else "false")
@@ -847,22 +901,22 @@ class DeviceControlPanel(QWidget):
             self._dirty_status_lbl.setText("正在读取参数...")
             self._discard_btn.setEnabled(False)
             self._save_btn.setEnabled(False)
-            self._save_btn.setText("保存并应用")
+            self._save_btn.setText("保存更改")
         elif self._saving:
             self._dirty_status_lbl.setText("正在写入硬件与系统设置...")
             self._discard_btn.setEnabled(False)
             self._save_btn.setEnabled(False)
             self._save_btn.setText("正在保存...")
         elif is_dirty:
-            self._dirty_status_lbl.setText(f"有 {dirty_cnt} 项未保存更改（点击保存生效）")
+            self._dirty_status_lbl.setText(f"已修改 {dirty_cnt} 项")
             self._discard_btn.setEnabled(True)
             self._save_btn.setEnabled(True)
-            self._save_btn.setText("保存并应用")
+            self._save_btn.setText("保存更改")
         else:
-            self._dirty_status_lbl.setText("当前设置已与设备同步")
+            self._dirty_status_lbl.setText("已与设备同步")
             self._discard_btn.setEnabled(False)
             self._save_btn.setEnabled(False)
-            self._save_btn.setText("保存并应用")
+            self._save_btn.setText("保存更改")
 
         self._refresh_action_icons()
 
@@ -904,10 +958,21 @@ class DeviceControlPanel(QWidget):
             val_lbl.setProperty("role", "valueLabel")
             vl.addLayout(_make_title_row(val_lbl))
 
+            slider_row = QHBoxLayout()
+            slider_row.setSpacing(12)
+
             slider = NoWheelSlider(Qt.Orientation.Horizontal)
             steps_min = int(param.min_val) // step
             steps_max = int(param.max_val) // step
             slider.setRange(steps_min, steps_max)
+            slider_row.addWidget(slider, stretch=1)
+
+            stepper = NoWheelSpinBox()
+            stepper.setRange(int(param.min_val), int(param.max_val))
+            stepper.setSingleStep(step)
+            stepper.setSuffix(param.unit)
+            slider_row.addWidget(stepper)
+            vl.addLayout(slider_row)
 
             chip_buttons: list[tuple[QPushButton, Any]] = []
 
@@ -920,21 +985,35 @@ class DeviceControlPanel(QWidget):
                         b.style().polish(b)
 
             def _apply_slider_ui(val: Any) -> None:
-                v_int = int(val)
+                v_int = max(int(param.min_val), min(int(param.max_val), int(val)))
                 slider.blockSignals(True)
                 slider.setValue(max(steps_min, min(steps_max, round(v_int / step))))
                 slider.blockSignals(False)
+                stepper.blockSignals(True)
+                stepper.setValue(v_int)
+                stepper.blockSignals(False)
                 val_lbl.setText(f"{v_int}{param.unit}")
                 _refresh_preset_chips(v_int)
 
             def _on_slider_changed(sv: int) -> None:
                 actual = sv * step
+                stepper.blockSignals(True)
+                stepper.setValue(actual)
+                stepper.blockSignals(False)
                 val_lbl.setText(f"{actual}{param.unit}")
                 _refresh_preset_chips(actual)
                 self._set_draft_value(param.key, actual)
 
+            def _on_stepper_changed(actual: int) -> None:
+                slider.blockSignals(True)
+                slider.setValue(max(steps_min, min(steps_max, round(actual / step))))
+                slider.blockSignals(False)
+                val_lbl.setText(f"{actual}{param.unit}")
+                _refresh_preset_chips(actual)
+                self._set_draft_value(param.key, int(actual))
+
             slider.valueChanged.connect(_on_slider_changed)
-            vl.addWidget(slider)
+            stepper.valueChanged.connect(_on_stepper_changed)
 
             if param.presets:
                 prow = QHBoxLayout()

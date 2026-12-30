@@ -111,6 +111,7 @@ def _run_pyinstaller(ico_path: Path) -> Path:
         "--hidden-import=src.ui.floating_pet",
         "--hidden-import=src.ui.pet_renderer",
         "--hidden-import=src.ui.history_chart",
+        "--hidden-import=src.ui.tray",
         "--exclude-module=tkinter",
         "--exclude-module=PIL.ImageTk",
         str(ROOT / "app.py"),
