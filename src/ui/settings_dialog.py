@@ -51,15 +51,15 @@ def _make_setting_card(
     control: QWidget,
     extra_control: Optional[QWidget] = None,
 ) -> QFrame:
-    """Create a clean Fluent 2 style setting card row with title, hint, and right-aligned control."""
+    """Create a spacious Fluent setting card row with title, hint, and right-aligned control."""
     card = QFrame()
     card.setObjectName("SettingCard")
     lay = QHBoxLayout(card)
-    lay.setContentsMargins(14, 11, 14, 11)
-    lay.setSpacing(14)
+    lay.setContentsMargins(16, 13, 16, 13)
+    lay.setSpacing(16)
 
     text_col = QVBoxLayout()
-    text_col.setSpacing(2)
+    text_col.setSpacing(3)
     t_lbl = QLabel(title)
     t_lbl.setProperty("role", "paramLabel")
     s_lbl = QLabel(subtitle)
@@ -73,6 +73,13 @@ def _make_setting_card(
         lay.addWidget(extra_control)
     lay.addWidget(control)
     return card
+
+
+def _make_group_heading(title: str) -> QLabel:
+    lbl = QLabel(title)
+    lbl.setProperty("role", "sectionTitle")
+    lbl.setContentsMargins(4, 10, 0, 2)
+    return lbl
 
 
 class SettingsDialog(QDialog):
@@ -109,8 +116,10 @@ class SettingsDialog(QDialog):
         gen_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         gen_host = QWidget()
         gl = QVBoxLayout(gen_host)
-        gl.setContentsMargins(4, 6, 6, 8)
-        gl.setSpacing(8)
+        gl.setContentsMargins(6, 8, 8, 12)
+        gl.setSpacing(10)
+
+        gl.addWidget(_make_group_heading("监控与通知"))
 
         self._poll_spin = NoWheelSpinBox()
         self._poll_spin.setRange(5, 300)
@@ -186,6 +195,7 @@ class SettingsDialog(QDialog):
             )
         )
 
+        gl.addWidget(_make_group_heading("外观与托盘"))
         self._theme_combo = NoWheelComboBox()
         self._theme_combo.setMinimumWidth(220)
         self._theme_combo.addItem("浅色主题 (Indigo Fluent Light)", "light")
@@ -307,6 +317,7 @@ class SettingsDialog(QDialog):
             )
         )
 
+        gl.addWidget(_make_group_heading("数据与维护"))
         # Hidden device restore
         hidden_cnt = len(self._config.hidden_device_ids)
         self._restore_hidden_btn = QPushButton(

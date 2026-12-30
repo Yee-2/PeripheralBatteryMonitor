@@ -1,4 +1,4 @@
-"""v3.2.0 Indigo-Blue sidebar + main control pane peripheral battery monitor window."""
+"""v3.2.0 Round 2 main window faithfully mirroring PBM-UI-v32 design draft."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Callable, Optional
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QCloseEvent, QResizeEvent
+from PyQt6.QtGui import QAction, QCloseEvent, QResizeEvent
 from PyQt6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -26,17 +27,16 @@ from PyQt6.QtWidgets import (
 from src.config import AppConfig
 from src.controls.models import ControlResult, DeviceParam
 from src.core.history import BatteryHistoryStore
-from src.core.status import describe_device_battery
 from src.models import BatteryStatus, DeviceCategory, DeviceInfo
 from src.ui.control_panel import DeviceControlPanel
 from src.ui.device_card import DeviceCard
-from src.ui.icons import create_app_icon, create_app_pixmap, render_ui_icon
+from src.ui.icons import create_app_icon, create_app_pixmap, render_ui_icon, render_ui_pixmap
 from src.ui.theme import get_palette
-from src.ui.widgets_animated import AnimatedToast, LivePulseDot
+from src.ui.widgets_animated import AnimatedToast, AnimatedToggleSwitch
 
 
 class MainWindow(QMainWindow):
-    """Main dual-pane dashboard window with live battery monitoring and staged parameter controls."""
+    """Minimal Indigo-Blue peripheral battery monitor dashboard."""
 
     refresh_requested = pyqtSignal()
     settings_requested = pyqtSignal()
@@ -48,12 +48,12 @@ class MainWindow(QMainWindow):
     move_device_requested = pyqtSignal(str, int)
     rename_device_requested = pyqtSignal(str, str)
     reset_device_name_requested = pyqtSignal(str)
-    change_icon_requested = pyqtSignal(str, str)  # (device_id, file_path)
+    change_icon_requested = pyqtSignal(str, str)
     reset_icon_requested = pyqtSignal(str)
     device_threshold_changed = pyqtSignal(str, int)
     param_apply_requested = pyqtSignal(object, str, object)
-    params_save_requested = pyqtSignal(object, dict)  # (DeviceInfo, dict[key, val])
-    reload_params_requested = pyqtSignal(object)  # DeviceInfo
+    params_save_requested = pyqtSignal(object, dict)
+    reload_params_requested = pyqtSignal(object)
     minimized_to_tray = pyqtSignal()
     window_shown = pyqtSignal()
     window_visibility_changed = pyqtSignal(bool)
@@ -81,8 +81,8 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("外设电量监控 · Peripheral Battery Monitor v3.2.0")
         self.setWindowIcon(create_app_icon())
-        self.resize(1080, 720)
-        self.setMinimumSize(880, 590)
+        self.resize(1040, 680)
+        self.setMinimumSize(860, 580)
 
         self._build_ui()
         self._refresh_toolbar_icons()
@@ -90,72 +90,109 @@ class MainWindow(QMainWindow):
     def _build_ui(self) -> None:
         central = QWidget()
         self.setCentralWidget(central)
-        outer = QHBoxLayout(central)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        root = QVBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
+        # ── Minimal Full-Width Top Bar (mirrors PBM-UI-v32) ──
+        top_bar = QFrame()
+        top_bar.setObjectName("TopBar")
+        top_bar.setFixedHeight(52)
+        tl = QHBoxLayout(top_bar)
+        tl.setContentsMargins(18, 6, 12, 6)
+        tl.setSpacing(8)
+
+        logo = QLabel()
+        logo.setPixmap(create_app_pixmap(28))
+        logo.setFixedSize(28, 28)
+        tl.addWidget(logo)
+
+        title_lbl = QLabel("外设电量")
+        title_lbl.setObjectName("AppTitle")
+        tl.addWidget(title_lbl)
+
+        self._subtitle_lbl = QLabel("")
+        self._subtitle_lbl.setObjectName("SubtitleLabel")
+        self._subtitle_lbl.setVisible(False)
+        tl.addStretch()
+
+        # Minimal top-right actions: Refresh | Settings | More (•••)
+        self._refresh_btn = QPushButton("")
+        self._refresh_btn.setProperty("btnRole", "icon")
+        self._refresh_btn.setFixedSize(40, 40)
+        self._refresh_btn.setIconSize(QSize(16, 16))
+        self._refresh_btn.setToolTip("立即刷新所有设备")
+        self._refresh_btn.clicked.connect(self.refresh_requested.emit)
+        tl.addWidget(self._refresh_btn)
+
+        self._settings_btn = QPushButton("")
+        self._settings_btn.setProperty("btnRole", "icon")
+        self._settings_btn.setFixedSize(40, 40)
+        self._settings_btn.setIconSize(QSize(16, 16))
+        self._settings_btn.setToolTip("设置与设备诊断")
+        self._settings_btn.clicked.connect(self.settings_requested.emit)
+        tl.addWidget(self._settings_btn)
+
+        self._more_btn = QPushButton("")
+        self._more_btn.setProperty("btnRole", "icon")
+        self._more_btn.setFixedSize(40, 40)
+        self._more_btn.setIconSize(QSize(16, 16))
+        self._more_btn.setToolTip("更多操作（主题 / 搜索 / 托盘）")
+        self._more_btn.clicked.connect(self._show_more_menu)
+        tl.addWidget(self._more_btn)
+
+        # Compatibility icon handles kept hidden & properly sized (40x40, 16x16)
+        self._theme_btn = QPushButton("")
+        self._theme_btn.setProperty("btnRole", "icon")
+        self._theme_btn.setFixedSize(40, 40)
+        self._theme_btn.setIconSize(QSize(16, 16))
+        self._theme_btn.setVisible(False)
+        self._theme_btn.clicked.connect(self.theme_toggle_requested.emit)
+
+        self._hide_btn = QPushButton("")
+        self._hide_btn.setProperty("btnRole", "icon")
+        self._hide_btn.setFixedSize(40, 40)
+        self._hide_btn.setIconSize(QSize(16, 16))
+        self._hide_btn.setVisible(False)
+        self._hide_btn.clicked.connect(self.hide_to_tray)
+
+        self._pet_btn = QPushButton("")
+        self._pet_btn.setProperty("btnRole", "icon")
+        self._pet_btn.setCheckable(True)
+        self._pet_btn.setChecked(self._config.floating_pet_enabled)
+        self._pet_btn.setFixedSize(40, 40)
+        self._pet_btn.setIconSize(QSize(16, 16))
+        self._pet_btn.setVisible(False)
+        self._pet_btn.clicked.connect(self.floating_pet_toggled.emit)
+
+        root.addWidget(top_bar)
+
+        # ── Body Splitter: Clean Sidebar | Open Main Pane ──
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(1)
         splitter.setChildrenCollapsible(False)
 
-        # ── Left Sidebar Pane (#EEF0FA light / #141729 dark) ──
+        # Left Sidebar (#EEF0FA light / #141729 dark)
         sidebar = QFrame()
         sidebar.setObjectName("SidebarPane")
-        sidebar.setMinimumWidth(286)
-        sidebar.setMaximumWidth(420)
+        sidebar.setMinimumWidth(248)
+        sidebar.setMaximumWidth(360)
         sl = QVBoxLayout(sidebar)
-        sl.setContentsMargins(14, 16, 14, 14)
+        sl.setContentsMargins(14, 18, 14, 0)
         sl.setSpacing(10)
 
-        # Brand identity header
-        brand_row = QHBoxLayout()
-        brand_row.setSpacing(9)
-        logo = QLabel()
-        logo.setPixmap(create_app_pixmap(30))
-        logo.setFixedSize(30, 30)
-        brand_row.addWidget(logo)
-
-        title_col = QVBoxLayout()
-        title_col.setSpacing(1)
-        t_line = QHBoxLayout()
-        t_line.setSpacing(6)
-        title_lbl = QLabel("外设电量监控")
-        title_lbl.setObjectName("AppTitle")
-        self._pulse_dot = LivePulseDot(10)
-        self._pulse_dot.setToolTip("实时后台监控运行中")
-        t_line.addWidget(title_lbl)
-        t_line.addWidget(self._pulse_dot)
-        t_line.addStretch()
-        title_col.addLayout(t_line)
-
-        self._subtitle_lbl = QLabel("正在扫描已连接的外设...")
-        self._subtitle_lbl.setObjectName("SubtitleLabel")
-        title_col.addWidget(self._subtitle_lbl)
-        brand_row.addLayout(title_col, stretch=1)
-        sl.addLayout(brand_row)
-
-        # Section heading
-        sec_hdr = QHBoxLayout()
-        sec_hdr.setContentsMargins(2, 4, 2, 0)
         my_dev_lbl = QLabel("我的设备")
         my_dev_lbl.setProperty("role", "sidebarTitle")
-        sec_hdr.addWidget(my_dev_lbl)
-        sec_hdr.addStretch()
-        sl.addLayout(sec_hdr)
+        my_dev_lbl.setContentsMargins(6, 0, 0, 4)
+        sl.addWidget(my_dev_lbl)
 
-        # Category filter track
-        filter_track = QFrame()
-        filter_track.setObjectName("FilterTrack")
-        filter_row = QHBoxLayout(filter_track)
+        # Subtle hidden-by-default filter & search (shown when > 4 devices or via ••• menu)
+        self._filter_track = QFrame()
+        self._filter_track.setObjectName("FilterTrack")
+        filter_row = QHBoxLayout(self._filter_track)
         filter_row.setContentsMargins(3, 3, 3, 3)
         filter_row.setSpacing(2)
         self._filter_buttons: dict[Optional[DeviceCategory], QPushButton] = {}
-        self._filter_icon_names = {
-            None: "all_devices",
-            DeviceCategory.MOUSE: "mouse",
-            DeviceCategory.HEADSET: "headset",
-            DeviceCategory.KEYBOARD: "keyboard",
-        }
         for cat, label in (
             (None, "全部"),
             (DeviceCategory.MOUSE, "鼠标"),
@@ -166,124 +203,62 @@ class MainWindow(QMainWindow):
             btn.setProperty("filterTab", True)
             btn.setCheckable(True)
             btn.setChecked(cat is None)
-            btn.setIconSize(QSize(13, 13))
             btn.clicked.connect(lambda _chk, c=cat: self._set_filter(c))
             filter_row.addWidget(btn)
             self._filter_buttons[cat] = btn
-        sl.addWidget(filter_track)
+        self._filter_track.setVisible(False)
+        sl.addWidget(self._filter_track)
 
-        # Compact search input
         self._search_input = QLineEdit()
         self._search_input.setPlaceholderText("搜索设备名称、品牌或协议...")
         self._search_input.setClearButtonEnabled(True)
         self._search_input.setFixedHeight(32)
         self._search_input.textChanged.connect(self._on_search_changed)
+        self._search_input.setVisible(False)
         sl.addWidget(self._search_input)
 
-        # Scrollable device cards
+        # Scrollable clean device rows
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._cards_host = QWidget()
         self._cards_layout = QVBoxLayout(self._cards_host)
-        self._cards_layout.setContentsMargins(1, 2, 6, 8)
-        self._cards_layout.setSpacing(8)
+        self._cards_layout.setContentsMargins(0, 2, 2, 8)
+        self._cards_layout.setSpacing(4)
         self._cards_layout.addStretch()
         scroll.setWidget(self._cards_host)
         sl.addWidget(scroll, stretch=1)
 
-        # Bottom-docked Desktop Pet toggle card (matching PBM-UI-v32 layout)
+        # Bottom-left Pet Dock Row: [cat icon] 桌宠  ...  [Sliding Toggle Switch]
         pet_dock = QFrame()
-        pet_dock.setObjectName("PetDockCard")
+        pet_dock.setObjectName("PetDockRow")
         pdl = QHBoxLayout(pet_dock)
-        pdl.setContentsMargins(10, 6, 10, 6)
-        pdl.setSpacing(8)
+        pdl.setContentsMargins(8, 14, 8, 16)
+        pdl.setSpacing(10)
 
-        self._pet_btn = QPushButton("桌宠")
-        self._pet_btn.setProperty("btnRole", "ghost")
-        self._pet_btn.setCheckable(True)
-        self._pet_btn.setChecked(self._config.floating_pet_enabled)
-        self._pet_btn.setFixedHeight(40)
-        self._pet_btn.setIconSize(QSize(16, 16))
-        self._pet_btn.setToolTip("开启/关闭白瓷猫桌面宠物；关闭后不显示任何桌面悬浮内容")
-        self._pet_btn.clicked.connect(self.floating_pet_toggled.emit)
-        pdl.addWidget(self._pet_btn, stretch=1)
+        self._pet_dock_ico = QLabel()
+        self._pet_dock_ico.setFixedSize(22, 22)
+        pdl.addWidget(self._pet_dock_ico)
 
-        self._pet_state_lbl = QLabel("已开启" if self._config.floating_pet_enabled else "已关闭")
-        self._pet_state_lbl.setProperty("role", "muted")
-        pdl.addWidget(self._pet_state_lbl)
+        pet_lbl = QLabel("桌宠")
+        pet_lbl.setStyleSheet("font-size: 14px; font-weight: 700;")
+        pdl.addWidget(pet_lbl)
+        pdl.addStretch()
+
+        self._pet_switch = AnimatedToggleSwitch()
+        self._pet_switch.set_theme(self._config.theme == "dark")
+        self._pet_switch.setCheckedNoAnim(self._config.floating_pet_enabled)
+        self._pet_switch.setToolTip("开启/关闭白瓷猫桌面宠物")
+        self._pet_switch.toggled.connect(self._on_pet_switch_toggled)
+        pdl.addWidget(self._pet_switch)
         sl.addWidget(pet_dock)
 
-        # ── Right Main Pane (#FFFFFF light / #191C32 dark) ──
+        # Right Open Main Pane (#FFFFFF light / #191C32 dark)
         main_pane = QFrame()
         main_pane.setObjectName("MainPane")
         ml = QVBoxLayout(main_pane)
-        ml.setContentsMargins(0, 0, 0, 0)
+        ml.setContentsMargins(32, 20, 32, 0)
         ml.setSpacing(0)
-
-        # Slim top utility bar
-        top_bar = QFrame()
-        top_bar.setObjectName("TopBar")
-        top_layout = QHBoxLayout(top_bar)
-        top_layout.setContentsMargins(20, 10, 20, 10)
-        top_layout.setSpacing(8)
-
-        # Overview summary pill
-        self._summary_pill = QFrame()
-        self._summary_pill.setObjectName("SummaryPill")
-        sp_layout = QHBoxLayout(self._summary_pill)
-        sp_layout.setContentsMargins(12, 6, 12, 6)
-        sp_layout.setSpacing(12)
-        self._sum_count_lbl = QLabel("在线 0")
-        self._sum_lowest_lbl = QLabel("最低 --")
-        self._sum_charge_lbl = QLabel("充电 0")
-        for lbl in (self._sum_count_lbl, self._sum_lowest_lbl, self._sum_charge_lbl):
-            lbl.setProperty("role", "summaryItem")
-            sp_layout.addWidget(lbl)
-        top_layout.addWidget(self._summary_pill)
-        top_layout.addStretch()
-
-        # Theme quick toggle
-        self._theme_btn = QPushButton("")
-        self._theme_btn.setProperty("btnRole", "icon")
-        self._theme_btn.setFixedSize(40, 40)
-        self._theme_btn.setIconSize(QSize(16, 16))
-        self._theme_btn.setToolTip("切换深色 / 浅色主题")
-        self._theme_btn.clicked.connect(self.theme_toggle_requested.emit)
-        top_layout.addWidget(self._theme_btn)
-
-        # Primary refresh button
-        self._refresh_btn = QPushButton("立即刷新")
-        self._refresh_btn.setObjectName("PrimaryButton")
-        self._refresh_btn.setMinimumWidth(98)
-        self._refresh_btn.setFixedHeight(40)
-        self._refresh_btn.setIconSize(QSize(16, 16))
-        self._refresh_btn.clicked.connect(self.refresh_requested.emit)
-        top_layout.addWidget(self._refresh_btn)
-
-        self._settings_btn = QPushButton("设置")
-        self._settings_btn.setProperty("btnRole", "secondary")
-        self._settings_btn.setFixedHeight(40)
-        self._settings_btn.setIconSize(QSize(16, 16))
-        self._settings_btn.setToolTip("设置与设备诊断")
-        self._settings_btn.clicked.connect(self.settings_requested.emit)
-        top_layout.addWidget(self._settings_btn)
-
-        self._hide_btn = QPushButton("")
-        self._hide_btn.setProperty("btnRole", "icon")
-        self._hide_btn.setFixedSize(40, 40)
-        self._hide_btn.setIconSize(QSize(16, 16))
-        self._hide_btn.setToolTip("隐藏到系统托盘")
-        self._hide_btn.clicked.connect(self.hide_to_tray)
-        top_layout.addWidget(self._hide_btn)
-
-        ml.addWidget(top_bar)
-
-        # Right control panel workspace
-        panel_wrap = QWidget()
-        pwl = QVBoxLayout(panel_wrap)
-        pwl.setContentsMargins(20, 14, 20, 16)
-        pwl.setSpacing(0)
 
         self._control_panel = DeviceControlPanel(self._config, history_store=self._history_store)
         self._control_panel.param_apply_requested.connect(self.param_apply_requested.emit)
@@ -294,40 +269,71 @@ class MainWindow(QMainWindow):
         self._control_panel.change_icon_requested.connect(self._prompt_change_icon)
         self._control_panel.reset_icon_requested.connect(self.reset_icon_requested.emit)
         self._control_panel.device_threshold_changed.connect(self.device_threshold_changed.emit)
-        pwl.addWidget(self._control_panel, stretch=1)
-        ml.addWidget(panel_wrap, stretch=1)
+        ml.addWidget(self._control_panel, stretch=1)
 
         splitter.addWidget(sidebar)
         splitter.addWidget(main_pane)
-        splitter.setSizes([348, 752])
-        outer.addWidget(splitter)
+        splitter.setSizes([272, 768])
+        root.addWidget(splitter, stretch=1)
 
         self._toast = AnimatedToast(central)
+        central.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        central.setFocus()
+
+    def _on_pet_switch_toggled(self, checked: bool) -> None:
+        self._pet_btn.blockSignals(True)
+        self._pet_btn.setChecked(checked)
+        self._pet_btn.blockSignals(False)
+        self.floating_pet_toggled.emit(checked)
+
+    def _show_more_menu(self) -> None:
+        pal = get_palette(self._config.theme)
+        ic_col = pal["text_secondary"]
+        menu = QMenu(self)
+
+        theme_act = QAction(
+            render_ui_icon("theme_light" if self._config.theme == "dark" else "theme_dark", 14, ic_col),
+            "切换为浅色主题" if self._config.theme == "dark" else "切换为深色主题",
+            menu,
+        )
+        theme_act.triggered.connect(self.theme_toggle_requested.emit)
+        menu.addAction(theme_act)
+
+        search_shown = self._search_input.isVisible()
+        filter_act = QAction(
+            render_ui_icon("search", 14, ic_col),
+            "隐藏搜索与筛选栏" if search_shown else "显示搜索与筛选栏",
+            menu,
+        )
+        filter_act.triggered.connect(self._toggle_sidebar_tools)
+        menu.addAction(filter_act)
+
+        menu.addSeparator()
+        hide_act = QAction(render_ui_icon("tray_hide", 14, ic_col), "隐藏到系统托盘", menu)
+        hide_act.triggered.connect(self.hide_to_tray)
+        menu.addAction(hide_act)
+
+        menu.exec(self._more_btn.mapToGlobal(self._more_btn.rect().bottomLeft()))
+
+    def _toggle_sidebar_tools(self) -> None:
+        nxt = not self._search_input.isVisible()
+        self._search_input.setVisible(nxt)
+        self._filter_track.setVisible(nxt)
+        if nxt:
+            self._search_input.setFocus()
 
     def _refresh_toolbar_icons(self) -> None:
         pal = get_palette(self._config.theme)
         ic_sec = pal["text_secondary"]
-        pet_on = self._config.floating_pet_enabled
-        pet_col = pal["accent"] if pet_on else ic_sec
-        self._pet_btn.setIcon(render_ui_icon("pet", 16, pet_col))
-        if hasattr(self, "_pet_state_lbl"):
-            self._pet_state_lbl.setText("已开启" if pet_on else "已关闭")
-            self._pet_state_lbl.setStyleSheet(
-                f"font-size: 11px; font-weight: 600; color: {pal['accent'] if pet_on else pal['text_muted']};"
-            )
-
-        theme_icon = "theme_light" if self._config.theme == "dark" else "theme_dark"
-        self._theme_btn.setIcon(render_ui_icon(theme_icon, 16, ic_sec))
-        self._refresh_btn.setIcon(render_ui_icon("refresh", 16, "#FFFFFF"))
+        is_dark = self._config.theme == "dark"
+        self._refresh_btn.setIcon(render_ui_icon("refresh", 16, ic_sec))
         self._settings_btn.setIcon(render_ui_icon("settings", 16, ic_sec))
+        self._more_btn.setIcon(render_ui_icon("more", 16, ic_sec))
+        self._theme_btn.setIcon(render_ui_icon("theme_light" if is_dark else "theme_dark", 16, ic_sec))
         self._hide_btn.setIcon(render_ui_icon("tray_hide", 16, ic_sec))
-
-        for cat, btn in self._filter_buttons.items():
-            if btn.isChecked():
-                ic_col = "#FFFFFF" if self._config.theme == "dark" else pal["accent"]
-            else:
-                ic_col = pal["text_muted"]
-            btn.setIcon(render_ui_icon(self._filter_icon_names[cat], 13, ic_col))
+        self._pet_btn.setIcon(render_ui_icon("pet", 16, pal["accent"] if self._config.floating_pet_enabled else ic_sec))
+        self._pet_dock_ico.setPixmap(render_ui_pixmap("pet", 20, pal["text"] if not is_dark else pal["text_secondary"]))
+        self._pet_switch.set_theme(is_dark)
 
     def _on_search_changed(self, text: str) -> None:
         self._search_query = text.strip().lower()
@@ -337,19 +343,18 @@ class MainWindow(QMainWindow):
         self._active_filter = category
         for cat, btn in self._filter_buttons.items():
             btn.setChecked(cat == category)
-        self._refresh_toolbar_icons()
         self._render_cards()
 
     def set_scanning(self, scanning: bool) -> None:
         self._is_scanning = scanning
         self._refresh_btn.setEnabled(not scanning)
-        self._refresh_btn.setText("扫描中..." if scanning else "立即刷新")
 
     def update_config(self, config: AppConfig) -> None:
         self._config = config
         self._pet_btn.blockSignals(True)
         self._pet_btn.setChecked(config.floating_pet_enabled)
         self._pet_btn.blockSignals(False)
+        self._pet_switch.setCheckedNoAnim(config.floating_pet_enabled)
         self._control_panel.update_config(config)
         self._refresh_toolbar_icons()
         self._render_cards()
@@ -358,45 +363,16 @@ class MainWindow(QMainWindow):
         self._devices = list(devices)
         self.set_scanning(False)
         visible = self._visible_devices()
-        bat_devs = [d for d in visible if d.battery_percent is not None]
-        chg_cnt = sum(1 for d in visible if d.status == BatteryStatus.CHARGING)
-        warn_cnt = sum(
-            1
-            for d in visible
-            if describe_device_battery(
-                d,
-                low_threshold=int(
-                    self._config.device_low_thresholds.get(
-                        d.device_id, self._config.low_battery_threshold
-                    )
-                ),
-            ).is_warning
-            or not d.is_online
-        )
-        lowest_str = (
-            f"{min(d.battery_percent for d in bat_devs if d.battery_percent is not None)}%"
-            if bat_devs
-            else "--"
-        )
-        self._sum_count_lbl.setText(f"在线 {len(visible)}")
-        self._sum_lowest_lbl.setText(f"最低 {lowest_str}")
-        pal = get_palette(self._config.theme)
-        if warn_cnt > 0:
-            self._sum_charge_lbl.setText(f"提醒 {warn_cnt}")
-            self._sum_charge_lbl.setStyleSheet(f"color: {pal['warning']}; font-weight: 700;")
-        else:
-            self._sum_charge_lbl.setText(f"充电 {chg_cnt}")
-            self._sum_charge_lbl.setStyleSheet("")
-        self._subtitle_lbl.setText(
-            f"监控中 · {len(visible)} 台外设 · {updated_at.strftime('%H:%M:%S')}"
-        )
+        # Automatically reveal filter pills only when user has many (> 4) devices
+        if len(visible) > 4 and not self._filter_track.isVisible():
+            self._filter_track.setVisible(True)
+        self._subtitle_lbl.setText(f"已识别 {len(visible)} 台外设 · {updated_at.strftime('%H:%M:%S')}")
 
         visible_ids = [d.device_id for d in visible]
         if self._selected_id not in visible_ids:
             self._selected_id = visible_ids[0] if visible_ids else None
 
         self._render_cards()
-
         selected_dev = next((d for d in visible if d.device_id == self._selected_id), None)
         self._control_panel.set_device(selected_dev, force_reload=False)
 
@@ -422,11 +398,9 @@ class MainWindow(QMainWindow):
         return self._control_panel.has_unsaved_changes()
 
     def confirm_unsaved_before(self, action_callback: Callable[[], None]) -> None:
-        """Guard device switching, reload, or exit when staged parameter changes exist."""
         if not self._control_panel.has_unsaved_changes():
             action_callback()
             return
-
         dirty_cnt = len(self._control_panel.dirty_changes())
         box = QMessageBox(self)
         box.setWindowTitle("有未保存的设备参数")
@@ -438,7 +412,6 @@ class MainWindow(QMainWindow):
         cancel_btn = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
         box.setDefaultButton(save_btn)
         box.exec()
-
         clicked = box.clickedButton()
         if clicked is cancel_btn or clicked is None:
             return
@@ -500,9 +473,7 @@ class MainWindow(QMainWindow):
         self._cards_layout.addStretch()
 
     def _render_cards(self) -> None:
-        """In-place diff update of device cards: never rebuild existing cards on poll refreshes."""
         visible = self._visible_devices()
-
         counts = {
             None: len(visible),
             DeviceCategory.MOUSE: sum(1 for d in visible if d.category == DeviceCategory.MOUSE),
@@ -539,19 +510,16 @@ class MainWindow(QMainWindow):
                 self._cards_layout.removeWidget(card)
                 card.deleteLater()
                 self._cards.pop(did, None)
-
             if self._empty_card is None:
                 empty = QFrame()
                 empty.setObjectName("EmptyCard")
                 el = QVBoxLayout(empty)
-                el.setContentsMargins(18, 32, 18, 32)
-                el.setSpacing(8)
-                t1 = QLabel("未找到匹配的外设设备")
+                el.setContentsMargins(16, 28, 16, 28)
+                el.setSpacing(6)
+                t1 = QLabel("未找到匹配外设")
                 t1.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 t1.setStyleSheet("font-size: 13.5px; font-weight: 700;")
-                t2 = QLabel(
-                    "请确保无线鼠标/耳机/键盘已开启电源、2.4GHz 接收器已插入，或蓝牙已完成配对。"
-                )
+                t2 = QLabel("请确认设备已开启或接收器已插入。")
                 t2.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 t2.setWordWrap(True)
                 t2.setProperty("role", "muted")
@@ -563,10 +531,8 @@ class MainWindow(QMainWindow):
             return
 
         self._remove_empty_card()
-
         target_ids = [d.device_id for d in filtered]
         target_set = set(target_ids)
-
         for did in list(self._cards.keys()):
             if did not in target_set:
                 card = self._cards.pop(did)
@@ -617,7 +583,7 @@ class MainWindow(QMainWindow):
                     low_threshold=low_thresh,
                     theme=self._config.theme,
                     animate_entrance=is_new,
-                    entrance_delay_ms=min(idx * 40, 180),
+                    entrance_delay_ms=min(idx * 35, 160),
                 )
                 card.selected.connect(self._on_card_selected)
                 card.pin_toggled.connect(self.pin_toggled.emit)

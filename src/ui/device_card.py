@@ -1,4 +1,4 @@
-"""v3.2.0 interactive sidebar peripheral card with Indigo-Blue selected fill and SegmentedBatteryIcon."""
+"""v3.2.0 Round 2 minimal borderless sidebar device row matching PBM-UI-v32 design draft."""
 
 from __future__ import annotations
 
@@ -19,14 +19,14 @@ from PyQt6.QtWidgets import (
 
 from src.core.status import describe_device_battery
 from src.models import DeviceInfo
-from src.ui.brand_assets import get_device_visual_pixmap
-from src.ui.icons import battery_color, render_ui_icon, render_ui_pixmap
+from src.ui.brand_assets import get_device_illustration_pixmap
+from src.ui.icons import render_ui_icon, render_ui_pixmap
 from src.ui.theme import get_palette
-from src.ui.widgets_animated import AnimatedProgressBar, SegmentedBatteryIcon
+from src.ui.widgets_animated import SegmentedBatteryIcon
 
 
 class DeviceCard(QFrame):
-    """Selectable sidebar card representing a mouse, headset, or keyboard."""
+    """Clean borderless peripheral row: large transparent product illustration + name + battery."""
 
     selected = pyqtSignal(str)
     pin_toggled = pyqtSignal(str, bool)
@@ -71,6 +71,7 @@ class DeviceCard(QFrame):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._show_context_menu)
+        self.setMinimumHeight(76)
 
         self._build_ui()
         self.update_device(
@@ -89,27 +90,24 @@ class DeviceCard(QFrame):
             self._play_entrance(entrance_delay_ms)
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(14, 11, 13, 10)
-        root.setSpacing(7)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 10, 14, 10)
+        row.setSpacing(12)
 
-        top_row = QHBoxLayout()
-        top_row.setSpacing(11)
-
+        # Large floating transparent 3D product illustration (no box frame!)
         self._art_box = QLabel()
-        self._art_box.setObjectName("DeviceArtBox")
-        self._art_box.setFixedSize(46, 46)
+        self._art_box.setFixedSize(62, 56)
         self._art_box.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        top_row.addWidget(self._art_box)
+        row.addWidget(self._art_box)
 
         info_col = QVBoxLayout()
-        info_col.setSpacing(3)
+        info_col.setSpacing(5)
+        info_col.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         title_row = QHBoxLayout()
         title_row.setSpacing(5)
-
         self._name_lbl = QLabel("")
-        self._name_lbl.setStyleSheet("font-size: 13px; font-weight: 700;")
+        self._name_lbl.setStyleSheet("font-size: 14px; font-weight: 800;")
         title_row.addWidget(self._name_lbl)
 
         self._fav_ico = QLabel()
@@ -119,111 +117,62 @@ class DeviceCard(QFrame):
         title_row.addStretch()
         info_col.addLayout(title_row)
 
-        meta_row = QHBoxLayout()
-        meta_row.setSpacing(5)
-        self._status_ico = QLabel()
-        self._status_ico.setFixedSize(11, 11)
-        self._meta_lbl = QLabel("")
-        self._meta_lbl.setProperty("role", "muted")
-        meta_row.addWidget(self._status_ico)
-        meta_row.addWidget(self._meta_lbl)
-        meta_row.addStretch()
-        info_col.addLayout(meta_row)
-
-        # Compatibility labels kept minimal for existing attributes
-        self._brand_lbl = QLabel("")
-        self._brand_lbl.setVisible(False)
-        self._conn_badge = QLabel("")
-        self._conn_badge.setVisible(False)
-        self._cat_badge = QLabel("")
-        self._cat_badge.setVisible(False)
-        self._proto_lbl = QLabel("")
-        self._proto_lbl.setVisible(False)
-        self._status_lbl = QLabel("")
-        self._status_lbl.setVisible(False)
-
-        top_row.addLayout(info_col, stretch=1)
-
-        right_col = QVBoxLayout()
-        right_col.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        right_col.setSpacing(3)
-
-        val_row = QHBoxLayout()
-        val_row.setSpacing(5)
-        val_row.setAlignment(Qt.AlignmentFlag.AlignRight)
-
-        self._pct_lbl = QLabel("")
-        val_row.addWidget(self._pct_lbl)
+        bat_row = QHBoxLayout()
+        bat_row.setSpacing(7)
+        bat_row.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         self._seg_icon = SegmentedBatteryIcon(width=34, height=16)
-        val_row.addWidget(self._seg_icon)
+        bat_row.addWidget(self._seg_icon)
+
+        self._wired_ico = QLabel()
+        self._wired_ico.setFixedSize(16, 16)
+        self._wired_ico.setVisible(False)
+        bat_row.addWidget(self._wired_ico)
+
+        self._pct_lbl = QLabel("")
+        bat_row.addWidget(self._pct_lbl)
 
         self._pin_btn = QPushButton("")
-        self._pin_btn.setObjectName("PinButton")
+        self._pin_btn.setProperty("btnRole", "icon")
         self._pin_btn.setCheckable(True)
-        self._pin_btn.setFixedSize(24, 24)
-        self._pin_btn.setIconSize(QSize(13, 13))
-        self._pin_btn.setToolTip("置顶显示到系统托盘图标")
+        self._pin_btn.setFixedSize(22, 22)
+        self._pin_btn.setIconSize(QSize(12, 12))
+        self._pin_btn.setVisible(False)
+        self._pin_btn.setToolTip("已置顶到系统托盘")
         self._pin_btn.clicked.connect(
             lambda checked: self.pin_toggled.emit(self.device.device_id, checked)
         )
-        val_row.addWidget(self._pin_btn)
+        bat_row.addWidget(self._pin_btn)
+        bat_row.addStretch()
+        info_col.addLayout(bat_row)
 
-        right_col.addLayout(val_row)
-        top_row.addLayout(right_col)
-        root.addLayout(top_row)
-
-        # Thin subtle progress bar matching clean v3.2.0 aesthetic
-        self._bar = AnimatedProgressBar(height=3)
-        root.addWidget(self._bar)
+        row.addLayout(info_col, stretch=1)
 
     def paintEvent(self, _event: QPaintEvent) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         is_dark = self.theme == "dark"
-        card_rect = QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-        radius = 13.0
-
-        if is_dark:
-            if self.is_selected:
-                bg = QColor("#26294D")
-                border_col = QColor("#6D6CFF")
-                border_w = 1.4
-            elif self._hovered:
-                bg = QColor("#202440")
-                border_col = QColor("#3E4575")
-                border_w = 1.1
-            else:
-                bg = QColor("#191C32")
-                border_col = QColor("#282D4C")
-                border_w = 1.0
-        else:
-            if self.is_selected:
-                bg = QColor("#E5E5FA")
-                border_col = QColor("#6D6CFF")
-                border_w = 1.2
-            elif self._hovered:
-                bg = QColor("#F5F6FC")
-                border_col = QColor("#CFD4EC")
-                border_w = 1.0
-            else:
-                bg = QColor("#FFFFFF")
-                border_col = QColor("#E4E7F4")
-                border_w = 1.0
-
-        p.setBrush(QBrush(bg))
-        p.setPen(QPen(border_col, border_w))
-        p.drawRoundedRect(card_rect, radius, radius)
+        card_rect = QRectF(self.rect()).adjusted(2.0, 2.0, -2.0, -2.0)
 
         if self.is_selected:
-            ind_col = QColor("#6D6CFF") if is_dark else QColor("#4645EB")
-            ind_h = max(18.0, card_rect.height() - 26.0)
-            ind_rect = QRectF(card_rect.left() + 4.5, card_rect.center().y() - ind_h / 2.0, 3.5, ind_h)
+            fill = QColor("#262A4E") if is_dark else QColor("#DCDDF9")
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QBrush(ind_col))
-            p.drawRoundedRect(ind_rect, 1.8, 1.8)
-
+            p.setBrush(QBrush(fill))
+            p.drawRoundedRect(card_rect, 13.0, 13.0)
+        elif self._hovered:
+            fill = QColor("#1E223D") if is_dark else QColor("#E6E7F6")
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(fill))
+            p.drawRoundedRect(card_rect, 13.0, 13.0)
+        else:
+            # Subtle bottom hairline divider separating unselected rows
+            line_col = QColor("#242947") if is_dark else QColor("#DFE2F0")
+            p.setPen(QPen(line_col, 1.0))
+            p.drawLine(
+                QRectF(card_rect.left() + 14.0, card_rect.bottom(), card_rect.width() - 28.0, 0).topLeft(),
+                QRectF(card_rect.right() - 14.0, card_rect.bottom(), 0, 0).topLeft(),
+            )
         p.end()
 
     def enterEvent(self, event) -> None:
@@ -249,14 +198,13 @@ class DeviceCard(QFrame):
         theme: str = "light",
         initial: bool = False,
     ) -> None:
-        """Update card fields in place without recreating child widgets or resetting animations."""
+        """Update row fields in place without recreating child widgets."""
         render_sig = (
             device.device_id,
             display_name,
             device.brand,
             device.category.value,
             device.connection.value,
-            device.protocol,
             device.battery_percent,
             device.status.value,
             device.is_online,
@@ -283,75 +231,48 @@ class DeviceCard(QFrame):
         is_dark = theme == "dark"
         pal = get_palette(theme)
         disp = describe_device_battery(device, low_threshold=low_threshold)
-        accent = (
-            QColor(pal["danger"])
-            if disp.is_warning
-            else (
-                QColor(pal["text_muted"])
-                if (disp.is_unknown or disp.is_offline)
-                else battery_color(device.battery_percent, device.status)
-            )
-        )
 
-        art_key = (device.brand, device.category.value, custom_icon_path, is_dark)
+        art_key = (device.category.value, custom_icon_path)
         if self._art_cache_key != art_key:
             self._art_cache_key = art_key
             self._art_box.setPixmap(
-                get_device_visual_pixmap(
-                    device, size=40, custom_icon_path=custom_icon_path, is_dark=is_dark
+                get_device_illustration_pixmap(
+                    device, width=60, height=54, custom_icon_path=custom_icon_path
                 )
             )
 
         self._name_lbl.setText(display_name)
+        self._name_lbl.setStyleSheet(f"font-size: 14px; font-weight: 800; color: {pal['text']};")
         self._fav_ico.setVisible(is_favorite)
         if is_favorite:
             self._fav_ico.setPixmap(render_ui_pixmap("star_filled", size=12, color="#F59E0B"))
-        self._brand_lbl.setText(device.brand)
-        self._conn_badge.setText(device.connection.label)
-        self._cat_badge.setText(device.category.label)
-        self._proto_lbl.setText(device.protocol or "")
-        self._status_lbl.setText(disp.status_text)
-
-        self._meta_lbl.setText(f"{device.connection.label} · {disp.status_text}")
-        self._meta_lbl.setStyleSheet(
-            f"font-size: 11px; color: {accent.name() if disp.is_warning else pal['text_muted']}; font-weight: 500;"
-        )
-
-        if disp.icon_name:
-            self._status_ico.setPixmap(render_ui_pixmap(disp.icon_name, size=11, color=accent))
-            self._status_ico.setVisible(True)
-        else:
-            self._status_ico.setVisible(False)
 
         self._seg_icon.set_theme(is_dark)
         self._seg_icon.set_state(device.battery_percent, device.status, is_online=device.is_online)
 
         if disp.show_bar and device.battery_percent is not None:
-            self._pct_lbl.setText(disp.primary_text)
-            self._pct_lbl.setStyleSheet(
-                f"font-size: 16px; font-weight: 800; color: {accent.name()};"
-            )
             self._seg_icon.setVisible(True)
-            self._pin_btn.setVisible(disp.show_pin and (is_pinned or is_selected))
-            self._pin_btn.blockSignals(True)
-            self._pin_btn.setChecked(is_pinned)
-            pin_col = pal["accent"] if is_pinned else pal["text_muted"]
-            self._pin_btn.setIcon(
-                render_ui_icon("pin_filled" if is_pinned else "pin", size=12, color=pin_col)
-            )
-            self._pin_btn.blockSignals(False)
-            self._bar.setVisible(True)
-            self._bar.set_theme(is_dark)
-            self._bar.set_state(device.battery_percent, device.status, animate=not initial)
-        else:
+            self._wired_ico.setVisible(False)
+            pct_col = pal["danger"] if disp.is_warning else pal["text"]
             self._pct_lbl.setText(disp.primary_text)
-            font_sz = 12 if len(disp.primary_text) >= 4 else 14
-            self._pct_lbl.setStyleSheet(
-                f"font-size: {font_sz}px; font-weight: 700; color: {accent.name()};"
-            )
-            self._seg_icon.setVisible(not disp.is_unknown)
+            self._pct_lbl.setStyleSheet(f"font-size: 13.5px; font-weight: 700; color: {pct_col};")
+            self._pin_btn.setVisible(is_pinned)
+            if is_pinned:
+                self._pin_btn.setChecked(True)
+                self._pin_btn.setIcon(render_ui_icon("pin_filled", size=12, color=pal["accent"]))
+        elif disp.is_wired:
+            self._seg_icon.setVisible(False)
+            self._wired_ico.setVisible(True)
+            self._wired_ico.setPixmap(render_ui_pixmap("plug", size=15, color=pal["text_muted"]))
+            self._pct_lbl.setText("有线")
+            self._pct_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {pal['text_muted']};")
             self._pin_btn.setVisible(False)
-            self._bar.setVisible(False)
+        else:
+            self._seg_icon.setVisible(False)
+            self._wired_ico.setVisible(False)
+            self._pct_lbl.setText(disp.primary_text)
+            self._pct_lbl.setStyleSheet(f"font-size: 13px; font-weight: 600; color: {pal['text_muted']};")
+            self._pin_btn.setVisible(False)
 
         self.is_selected = is_selected
         self.update()
@@ -361,7 +282,7 @@ class DeviceCard(QFrame):
         eff.setOpacity(0.0)
         self.setGraphicsEffect(eff)
         anim = QPropertyAnimation(eff, b"opacity", self)
-        anim.setDuration(220)
+        anim.setDuration(200)
         anim.setStartValue(0.0)
         anim.setEndValue(1.0)
         anim.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -375,8 +296,6 @@ class DeviceCard(QFrame):
         if self.is_selected == is_selected:
             return
         self.is_selected = is_selected
-        if self.device.battery_percent is not None:
-            self._pin_btn.setVisible(self.is_pinned or is_selected)
         self.update()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -390,11 +309,6 @@ class DeviceCard(QFrame):
         ic_col = pal["text_secondary"]
 
         menu = QMenu(self)
-
-        tune_act = QAction(render_ui_icon("settings", 14, ic_col), "打开参数控制面板", menu)
-        tune_act.triggered.connect(lambda: self.selected.emit(self.device.device_id))
-        menu.addAction(tune_act)
-
         if self.device.battery_percent is not None:
             pin_act = QAction(
                 render_ui_icon("pin_filled" if self.is_pinned else "pin", 14, ic_col),
@@ -425,13 +339,12 @@ class DeviceCard(QFrame):
         menu.addAction(down_act)
 
         menu.addSeparator()
-
         icon_act = QAction(render_ui_icon("image", 14, ic_col), "更换自定义图标图片...", menu)
         icon_act.triggered.connect(lambda: self.change_icon_requested.emit(self.device.device_id))
         menu.addAction(icon_act)
 
         if self.custom_icon_path:
-            reset_ico_act = QAction(render_ui_icon("undo", 14, ic_col), "恢复默认品牌图标", menu)
+            reset_ico_act = QAction(render_ui_icon("undo", 14, ic_col), "恢复默认插图", menu)
             reset_ico_act.triggered.connect(
                 lambda: self.reset_icon_requested.emit(self.device.device_id)
             )

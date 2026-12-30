@@ -286,6 +286,17 @@ _LUCIDE_SVGS: dict[str, str] = {
         '<line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/>'
         '<line x1="18" x2="22" y1="16" y2="16"/>'
     ),
+    "more": (
+        '<circle cx="12" cy="12" r="1.4" fill="{color}"/>'
+        '<circle cx="19" cy="12" r="1.4" fill="{color}"/>'
+        '<circle cx="5" cy="12" r="1.4" fill="{color}"/>'
+    ),
+    "plug": (
+        '<path d="M12 22v-5"/>'
+        '<path d="M9 8V2"/>'
+        '<path d="M15 8V2"/>'
+        '<path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>'
+    ),
 }
 
 _UI_ICON_CACHE: dict[tuple[str, int, str, float], QPixmap] = {}
@@ -480,7 +491,18 @@ def render_tray_pixmap(
         if not is_online:
             txt = "×"
         elif status == BatteryStatus.WIRED_POWER and percent is None:
-            txt = "U"
+            # Crisp unambiguous plug glyph instead of letter "U"
+            txt = ""
+            plug_col = QColor("#2563EB") if use_light else QColor("#81CFFF")
+            plug_svg = (
+                f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" '
+                f'fill="none" stroke="{plug_col.name()}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">'
+                '<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/>'
+                '<path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg>'
+            )
+            pr = QSvgRenderer(QByteArray(plug_svg.encode("utf-8")))
+            ps = s * 0.60
+            pr.render(p, QRectF((s - ps) / 2.0, s * 0.12, ps, ps))
         elif percent is None:
             txt = "--"
         elif percent >= 100:
@@ -488,10 +510,11 @@ def render_tray_pixmap(
         else:
             txt = f"{max(0, min(99, int(percent)))}"
 
-        fsize = max(8, int(round(s * (0.46 if len(txt) <= 2 else 0.36))))
-        p.setFont(QFont("Microsoft YaHei UI", fsize, QFont.Weight.Bold))
-        p.setPen(fg)
-        p.drawText(QRectF(0, -s * 0.04, s, s * 0.86), Qt.AlignmentFlag.AlignCenter, txt)
+        if txt:
+            fsize = max(8, int(round(s * (0.46 if len(txt) <= 2 else 0.36))))
+            p.setFont(QFont("Microsoft YaHei UI", fsize, QFont.Weight.Bold))
+            p.setPen(fg)
+            p.drawText(QRectF(0, -s * 0.04, s, s * 0.86), Qt.AlignmentFlag.AlignCenter, txt)
 
         # Bottom thin status strip
         bar_h = max(2.0, s * 0.13)

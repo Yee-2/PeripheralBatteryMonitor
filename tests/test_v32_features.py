@@ -187,7 +187,8 @@ def test_v32_segmented_battery_icon_and_auto_hide_footer() -> None:
     assert light_pal["accent"] == "#4645EB"
     assert dark_pal["bg"] == "#0F1120"
     assert "SidebarPane" in get_stylesheet("light")
-    assert "HeroDeviceCard" in get_stylesheet("dark")
+    assert "SegmentedBar" in get_stylesheet("dark")
+    assert "PetDockRow" in get_stylesheet("light")
 
     # Control panel footer auto-hides when clean, shows when dirty
     panel = DeviceControlPanel(AppConfig())
@@ -244,4 +245,29 @@ def test_v32_settings_and_mainwindow_redesign() -> None:
     assert "3.2.0" in win.windowTitle()
     assert len(win._cards) == 3
     assert win._pet_btn.isChecked()
+    assert win._pet_switch.isChecked()
+    assert win._control_panel._overflow_btn.toolTip()
     win.close()
+
+
+def test_v32_round2_illustrations_and_wired_tray_plug() -> None:
+    _ensure_qapp()
+    from src.ui.brand_assets import get_device_illustration_pixmap
+
+    for rel in (
+        "assets/device_mouse_v32.png",
+        "assets/device_headset_v32.png",
+        "assets/device_keyboard_v32.png",
+    ):
+        assert Path(rel).exists(), f"Missing {rel}"
+
+    for cat in (DeviceCategory.MOUSE, DeviceCategory.HEADSET, DeviceCategory.KEYBOARD):
+        dev = DeviceInfo(f"d:{cat.value}", cat.label, "Generic", cat, ConnectionType.WIRELESS_24G, 80, BatteryStatus.DISCHARGING)
+        pm = get_device_illustration_pixmap(dev, width=216, height=168)
+        assert not pm.isNull()
+
+    # Numeric wired tray icon must render distinct plug graphic vs unknown "--" at 16/20/24px
+    for sz in (16, 20, 24):
+        pm_wired = render_tray_pixmap(None, BatteryStatus.WIRED_POWER, size=sz, display_mode="numeric", light_taskbar=True).toImage()
+        pm_unk = render_tray_pixmap(None, BatteryStatus.UNKNOWN, size=sz, display_mode="numeric", light_taskbar=True).toImage()
+        assert pm_wired != pm_unk

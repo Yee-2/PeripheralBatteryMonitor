@@ -481,3 +481,70 @@ def get_device_visual_pixmap(
 
     p.end()
     return canvas
+
+
+_ILLUSTRATION_RAW_CACHE: dict[str, QPixmap] = {}
+_ILLUSTRATION_SCALED_CACHE: dict[tuple[str, int, int, float], QPixmap] = {}
+
+
+def get_device_illustration_pixmap(
+    device: DeviceInfo,
+    width: int = 216,
+    height: int = 168,
+    custom_icon_path: str = "",
+    dpr: float = 2.0,
+) -> QPixmap:
+    """Return high-DPI transparent 3D studio product illustration (or custom user image)."""
+    scale = max(1.0, float(dpr))
+    pw = max(1, int(round(width * scale)))
+    ph = max(1, int(round(height * scale)))
+
+    if custom_icon_path:
+        cf = Path(custom_icon_path)
+        if cf.exists():
+            raw = QPixmap(str(cf))
+            if not raw.isNull():
+                sc = raw.scaled(
+                    pw,
+                    ph,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+                sc.setDevicePixelRatio(scale)
+                return sc
+
+    cat_map = {
+        DeviceCategory.MOUSE: "assets/device_mouse_v32.png",
+        DeviceCategory.HEADSET: "assets/device_headset_v32.png",
+        DeviceCategory.KEYBOARD: "assets/device_keyboard_v32.png",
+    }
+    rel = cat_map.get(device.category, "assets/device_mouse_v32.png")
+    cache_key = (rel, int(width), int(height), scale)
+    cached = _ILLUSTRATION_SCALED_CACHE.get(cache_key)
+    if cached is not None and not cached.isNull():
+        return cached
+
+    raw = _ILLUSTRATION_RAW_CACHE.get(rel)
+    if raw is None or raw.isNull():
+        asset_file = resolve_asset_path(rel)
+        if asset_file is not None and asset_file.exists():
+            raw = QPixmap(str(asset_file))
+            if not raw.isNull():
+                _ILLUSTRATION_RAW_CACHE[rel] = raw
+
+    if raw is not None and not raw.isNull():
+        scaled = raw.scaled(
+            pw,
+            ph,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        scaled.setDevicePixelRatio(scale)
+        if len(_ILLUSTRATION_SCALED_CACHE) >= 64:
+            _ILLUSTRATION_SCALED_CACHE.pop(next(iter(_ILLUSTRATION_SCALED_CACHE)))
+        _ILLUSTRATION_SCALED_CACHE[cache_key] = scaled
+        return scaled
+
+    # Graceful fallback to vector illustration
+    fb = render_product_illustration(device.category, size=min(width, height), accent=get_brand_accent(device.brand), is_dark=False)
+    return fb

@@ -31,21 +31,21 @@
 
 ## 界面预览（v3.2.0 Windows 原生实测截图）
 
-| 浅色主题 · 蓝紫极简控制中心 | 深色主题 · 耳机参数控制 |
+| 浅色主题 · 蓝紫极简控制中心（含保存栏） | 深色主题 · 鼠标参数控制 |
 | :---: | :---: |
-| ![浅色主题主界面](docs/screenshots/v32_main_light_mouse.png) | ![深色主题主界面](docs/screenshots/v32_main_dark_headset.png) |
+| ![浅色主题主界面](docs/screenshots/v32r2_main_light_dirty.png) | ![深色主题主界面](docs/screenshots/v32r2_main_dark_mouse.png) |
 
-| 参数草稿暂存（自动显示保存栏） | 24 小时 / 7 天电量趋势与续航估算 |
+| 无线耳机展示页 | 有线机械键盘展示页 |
 | :---: | :---: |
-| ![保存更改操作栏](docs/screenshots/v32_main_light_dirty.png) | ![电量历史趋势图](docs/screenshots/v32_history_light.png) |
+| ![无线耳机展示页](docs/screenshots/v32r2_main_light_headset.png) | ![有线键盘展示页](docs/screenshots/v32r2_main_light_keyboard.png) |
 
-| 白瓷猫桌宠 · 6 种动态表情与电量 | 猫耳程序图标 & 系统托盘动态图标 |
+| 白瓷猫桌宠 · 6 种动态表情与电量 | 托盘小尺寸验证（16/20/24px · 含插头图标） |
 | :---: | :---: |
-| ![白瓷猫桌宠](docs/screenshots/v32_pet_moods.png) | ![程序与托盘图标矩阵](docs/screenshots/v32_icons_tray_sheet.png) |
+| ![白瓷猫桌宠](docs/screenshots/v32_pet_moods.png) | ![托盘小尺寸验证](docs/screenshots/v32r2_tray_sizes.png) |
 
-| 托盘单击快捷面板（浅色 / 深色） | 设置中心（新增托盘显示模式） |
+| 托盘单击快捷面板（浅色 / 深色） | 设置中心（分组布局与托盘模式） |
 | :---: | :---: |
-| ![托盘快捷面板](docs/screenshots/v32_tray_quick_panel.png) | ![设置对话框](docs/screenshots/v32_settings_light.png) |
+| ![托盘快捷面板](docs/screenshots/v32_tray_quick_panel.png) | ![设置对话框](docs/screenshots/v32r2_settings_light.png) |
 
 > *注：主界面展示的真实设备为 Logitech PRO X Wireless、MCHOSE V9 PRO 与 Jet75-II；电量历史趋势图为截图演示样本，正式运行仅记录本机真实历史数据（无内置演示数据）。*
 
@@ -69,11 +69,11 @@
    - 全新蓝紫主色（`#4645EB` / `#6D6CFF`），默认清新浅色主题（`#EEF0FA` 侧边栏 + `#FFFFFF` 主面板），并同步深靛蓝深色主题
    - 左侧栏新增底部「桌宠」快捷开关卡片；设备卡片升级分段式电量图标与柔和薰衣草选中态
    - 右侧控制区升级大号百分比 Hero 卡片、滑块联动数字步进器（`-/+`）；**底部保存操作栏未修改时自动隐藏**，修改参数后平滑呈现「已修改 N 项 | 撤销 | 保存更改」
-5. **实测表现（v3.2.0 Windows 原生 Qt）**
-   - 自动化回归测试：**75 项全部通过**（`pytest -q tests --ignore=tests/test_live_hardware.py`）
-   - 首次可交互时间：**`317.2 ms`**（对比 v3.1.0 的 `352.6 ms` 进一步提速）
-   - 静置平均 CPU：**`0.030%`**，缓存设备切换 **`19.07 ms`**
-   - 已验证 `125%`（原生）与 `150%`（`QT_SCALE_FACTOR=1.5`）DPI 缩放显示正常
+5. **实测表现（v3.2.0 R2 Windows 原生 Qt）**
+   - 自动化回归测试：**76 项全部通过**（`pytest -q tests --ignore=tests/test_live_hardware.py`）
+   - 首次可交互时间：**`277.2 ms`**（对比 v3.1.0 的 `352.6 ms` 提速约 **21.4%**）
+   - 静置平均 CPU：**`0.000%`**，缓存设备切换 **`15.49 ms`**
+   - 已验证 `16 / 20 / 24 px` 托盘清晰度（有线模式改用插头图标）及 `125% / 150%` DPI 缩放
 
 ---
 

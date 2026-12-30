@@ -92,6 +92,46 @@ class NoWheelSlider(QSlider):
                     self.setValue(val)
         super().mousePressEvent(event)
 
+    def paintEvent(self, event) -> None:
+        if self.orientation() != Qt.Orientation.Horizontal:
+            super().paintEvent(event)
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fg = self.palette().color(self.foregroundRole())
+        is_dark = fg.lightness() > 140
+        track_bg = QColor("#2B3052") if is_dark else QColor("#DFE2F2")
+        fill_col = QColor("#5554F7") if is_dark else QColor("#2D2AE6")
+        ring_col = QColor("#6D6CFF") if is_dark else QColor("#2D2AE6")
+        handle_fill = QColor("#FFFFFF")
+
+        w = float(self.width())
+        h = float(self.height())
+        r_handle = 9.0
+        pad_x = r_handle + 2.0
+        track_h = 6.0
+        ty = (h - track_h) / 2.0
+        span = max(1.0, w - 2.0 * pad_x)
+        rng = max(1, self.maximum() - self.minimum())
+        ratio = max(0.0, min(1.0, (self.value() - self.minimum()) / float(rng)))
+        hx = pad_x + span * ratio
+
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(track_bg)
+        p.drawRoundedRect(QRectF(pad_x, ty, span, track_h), track_h / 2.0, track_h / 2.0)
+
+        p.setBrush(fill_col)
+        p.drawRoundedRect(QRectF(pad_x, ty, max(track_h, hx - pad_x), track_h), track_h / 2.0, track_h / 2.0)
+
+        if self.hasFocus():
+            p.setBrush(QColor(ring_col.red(), ring_col.green(), ring_col.blue(), 46))
+            p.drawEllipse(QPointF(hx, h / 2.0), r_handle + 3.5, r_handle + 3.5)
+
+        p.setBrush(handle_fill)
+        p.setPen(QPen(ring_col, 3.0))
+        p.drawEllipse(QPointF(hx, h / 2.0), r_handle - 1.0, r_handle - 1.0)
+        p.end()
+
 
 class NoWheelSpinBox(QFrame):
     """Modern segmented capsule stepper [ - | value | + ] replacing native QSpinBox arrows."""
