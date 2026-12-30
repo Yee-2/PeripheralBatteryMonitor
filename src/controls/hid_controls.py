@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Optional
 
 from src.backends.base import PhysicalHidGroup
-from src.backends.hid_transport import enumerate_hid_devices, group_hid_nodes
+from src.backends.hid_transport import device_io_guard, enumerate_hid_devices, group_hid_nodes
 from src.backends.protocols.logitech import LOGITECH_VID
 from src.controls.models import ControlResult, DeviceParam
 from src.controls.vendors import ALL_VENDOR_ADAPTERS
@@ -204,7 +204,7 @@ __all__ = [
 
 
 def _find_matching_hid_group(device: DeviceInfo) -> Optional[PhysicalHidGroup]:
-    groups = group_hid_nodes(enumerate_hid_devices())
+    groups = group_hid_nodes(enumerate_hid_devices(max_age_sec=1.5))
     target_key = device.extra.get("container_key")
     if target_key:
         for g in groups:
@@ -229,9 +229,10 @@ def read_hid_hardware_params(
         return []
 
     cached = cached_values or {}
-    for adapter in ALL_VENDOR_ADAPTERS:
-        if adapter.supports(device, group):
-            return adapter.read_params(device, group, cached)
+    with device_io_guard(group.container_key):
+        for adapter in ALL_VENDOR_ADAPTERS:
+            if adapter.supports(device, group):
+                return adapter.read_params(device, group, cached)
     return []
 
 
@@ -241,7 +242,8 @@ def apply_hid_hardware_param(device: DeviceInfo, key: str, value: Any) -> Contro
     if group is None:
         return ControlResult(False, key, value, "设备已断开或未找到对应 HID 接口")
 
-    for adapter in ALL_VENDOR_ADAPTERS:
-        if adapter.supports(device, group):
-            return adapter.apply_param(device, group, key, value)
+    with device_io_guard(group.container_key):
+        for adapter in ALL_VENDOR_ADAPTERS:
+            if adapter.supports(device, group):
+                return adapter.apply_param(device, group, key, value)
     return ControlResult(False, key, value, f"不支持的硬件参数：{key}")

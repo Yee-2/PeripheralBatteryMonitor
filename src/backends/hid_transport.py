@@ -5,9 +5,11 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as wt
 import re
+import threading
 import time
 from collections import defaultdict
-from typing import Callable, Optional
+from contextlib import contextmanager
+from typing import Callable, Iterator, Optional
 
 from src.backends.base import PhysicalHidGroup
 from src.models import HidDeviceNode, HidValueCapInfo
@@ -342,8 +344,50 @@ def _read_hid_string(fn, handle: int) -> str:
     return ""
 
 
-def enumerate_hid_devices() -> list[HidDeviceNode]:
+_DEVICE_LOCKS_GUARD = threading.Lock()
+_DEVICE_LOCKS: dict[str, threading.RLock] = {}
+_ENUM_CACHE_GUARD = threading.Lock()
+_ENUM_CACHE_NODES: list[HidDeviceNode] = []
+_ENUM_CACHE_TS: float = 0.0
+
+
+def get_device_lock(container_key: str) -> threading.RLock:
+    """Return a re-entrant per-container lock coordinating monitor scans and control writes."""
+    key = (container_key or "__global__").upper()
+    with _DEVICE_LOCKS_GUARD:
+        lock = _DEVICE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _DEVICE_LOCKS[key] = lock
+        return lock
+
+
+@contextmanager
+def device_io_guard(container_key: str) -> Iterator[None]:
+    """Context manager serializing HID I/O access to a physical device container."""
+    lock = get_device_lock(container_key)
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def invalidate_hid_enum_cache() -> None:
+    global _ENUM_CACHE_TS, _ENUM_CACHE_NODES
+    with _ENUM_CACHE_GUARD:
+        _ENUM_CACHE_TS = 0.0
+        _ENUM_CACHE_NODES = []
+
+
+def enumerate_hid_devices(max_age_sec: float = 0.0) -> list[HidDeviceNode]:
     """Enumerate all currently present HID device interfaces with zero-access open."""
+    global _ENUM_CACHE_TS, _ENUM_CACHE_NODES
+    if max_age_sec > 0.0:
+        with _ENUM_CACHE_GUARD:
+            if _ENUM_CACHE_NODES and (time.monotonic() - _ENUM_CACHE_TS) <= max_age_sec:
+                return list(_ENUM_CACHE_NODES)
+
     guid = GUID()
     _hid.HidD_GetHidGuid(ctypes.byref(guid))
     hdev = _setupapi.SetupDiGetClassDevsW(
@@ -483,6 +527,10 @@ def enumerate_hid_devices() -> list[HidDeviceNode]:
                 _kernel32.CloseHandle(handle)
     finally:
         _setupapi.SetupDiDestroyDeviceInfoList(hdev)
+
+    with _ENUM_CACHE_GUARD:
+        _ENUM_CACHE_NODES = list(nodes)
+        _ENUM_CACHE_TS = time.monotonic()
 
     return nodes
 

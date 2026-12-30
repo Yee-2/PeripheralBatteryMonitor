@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from src.core.status import describe_device_battery
 from src.models import BatteryStatus, DeviceInfo
 from src.ui.brand_assets import (
     get_brand_accent,
@@ -33,6 +34,9 @@ class DeviceCard(QFrame):
 
     selected = pyqtSignal(str)
     pin_toggled = pyqtSignal(str, bool)
+    favorite_toggled = pyqtSignal(str, bool)
+    hide_requested = pyqtSignal(str)
+    move_requested = pyqtSignal(str, int)
     rename_requested = pyqtSignal(str, str)
     reset_name_requested = pyqtSignal(str)
     change_icon_requested = pyqtSignal(str)
@@ -45,7 +49,9 @@ class DeviceCard(QFrame):
         display_name: str,
         custom_icon_path: str = "",
         is_pinned: bool = False,
+        is_favorite: bool = False,
         is_selected: bool = False,
+        low_threshold: int = 20,
         theme: str = "dark",
         animate_entrance: bool = False,
         entrance_delay_ms: int = 0,
@@ -56,10 +62,13 @@ class DeviceCard(QFrame):
         self.display_name = display_name
         self.custom_icon_path = custom_icon_path
         self.is_pinned = is_pinned
+        self.is_favorite = is_favorite
         self.is_selected = is_selected
+        self.low_threshold = low_threshold
         self.theme = theme
         self._hovered = False
         self._art_cache_key: Optional[tuple] = None
+        self._last_render_sig: Optional[tuple] = None
 
         self.setObjectName("DeviceCardPaint")
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
@@ -73,7 +82,9 @@ class DeviceCard(QFrame):
             display_name=display_name,
             custom_icon_path=custom_icon_path,
             is_pinned=is_pinned,
+            is_favorite=is_favorite,
             is_selected=is_selected,
+            low_threshold=low_threshold,
             theme=theme,
             initial=True,
         )
@@ -104,6 +115,11 @@ class DeviceCard(QFrame):
         self._name_lbl = QLabel("")
         self._name_lbl.setStyleSheet("font-size: 13.5px; font-weight: 700;")
         title_row.addWidget(self._name_lbl)
+
+        self._fav_ico = QLabel()
+        self._fav_ico.setFixedSize(13, 13)
+        self._fav_ico.setVisible(False)
+        title_row.addWidget(self._fav_ico)
 
         self._brand_ico = QLabel()
         self._brand_ico.setFixedSize(16, 16)
@@ -251,20 +267,55 @@ class DeviceCard(QFrame):
         display_name: str,
         custom_icon_path: str = "",
         is_pinned: bool = False,
+        is_favorite: bool = False,
         is_selected: bool = False,
+        low_threshold: int = 20,
         theme: str = "dark",
         initial: bool = False,
     ) -> None:
         """Update all card fields in place without recreating child widgets or resetting bars."""
+        render_sig = (
+            device.device_id,
+            display_name,
+            device.brand,
+            device.category.value,
+            device.connection.value,
+            device.protocol,
+            device.battery_percent,
+            device.status.value,
+            device.is_online,
+            custom_icon_path,
+            is_pinned,
+            is_favorite,
+            is_selected,
+            low_threshold,
+            theme,
+        )
+        if not initial and self._last_render_sig == render_sig:
+            self.device = device
+            return
+        self._last_render_sig = render_sig
+
         self.device = device
         self.display_name = display_name
         self.custom_icon_path = custom_icon_path
         self.is_pinned = is_pinned
+        self.is_favorite = is_favorite
+        self.low_threshold = low_threshold
         self.theme = theme
 
         is_dark = theme != "light"
         pal = get_palette(theme)
-        accent = battery_color(device.battery_percent, device.status)
+        disp = describe_device_battery(device, low_threshold=low_threshold)
+        accent = (
+            QColor(pal["danger"])
+            if disp.is_warning
+            else (
+                QColor(pal["text_muted"])
+                if (disp.is_unknown or disp.is_offline)
+                else battery_color(device.battery_percent, device.status)
+            )
+        )
         conn_col = connection_color(device.connection)
 
         art_key = (device.brand, device.category.value, custom_icon_path, is_dark)
@@ -278,6 +329,9 @@ class DeviceCard(QFrame):
             self._brand_ico.setPixmap(get_brand_logo_pixmap(device.brand, size=16))
 
         self._name_lbl.setText(display_name)
+        self._fav_ico.setVisible(is_favorite)
+        if is_favorite:
+            self._fav_ico.setPixmap(render_ui_pixmap("star_filled", size=13, color="#F59E0B"))
         self._brand_lbl.setText(device.brand)
 
         # Tinted translucent connection pill badge
@@ -295,12 +349,12 @@ class DeviceCard(QFrame):
         self._proto_lbl.setText(device.protocol or "")
         self._proto_lbl.setVisible(bool(device.protocol))
 
-        if device.battery_percent is not None:
-            self._pct_lbl.setText(f"{device.battery_percent}%")
+        if disp.show_bar and device.battery_percent is not None:
+            self._pct_lbl.setText(disp.primary_text)
             self._pct_lbl.setStyleSheet(
                 f"font-size: 19px; font-weight: 800; color: {accent.name()};"
             )
-            self._pin_btn.setVisible(True)
+            self._pin_btn.setVisible(disp.show_pin)
             self._pin_btn.blockSignals(True)
             self._pin_btn.setChecked(is_pinned)
             pin_col = pal["accent"] if is_pinned else pal["text_muted"]
@@ -312,26 +366,21 @@ class DeviceCard(QFrame):
             self._bar.set_theme(is_dark)
             self._bar.set_state(device.battery_percent, device.status, animate=not initial)
         else:
-            self._pct_lbl.setText("有线")
+            self._pct_lbl.setText(disp.primary_text)
+            font_sz = 13.5 if len(disp.primary_text) >= 4 else 15
             self._pct_lbl.setStyleSheet(
-                f"font-size: 15px; font-weight: 700; color: {accent.name()};"
+                f"font-size: {font_sz}px; font-weight: 700; color: {accent.name()};"
             )
             self._pin_btn.setVisible(False)
             self._bar.setVisible(False)
 
-        if device.status == BatteryStatus.CHARGING:
-            self._status_ico.setPixmap(render_ui_pixmap("bolt", size=12, color=accent))
-            self._status_ico.setVisible(True)
-        elif device.status == BatteryStatus.SLEEPING:
-            self._status_ico.setPixmap(render_ui_pixmap("sleep", size=12, color=accent))
-            self._status_ico.setVisible(True)
-        elif device.status == BatteryStatus.WIRED_POWER:
-            self._status_ico.setPixmap(render_ui_pixmap("wired", size=12, color=accent))
+        if disp.icon_name:
+            self._status_ico.setPixmap(render_ui_pixmap(disp.icon_name, size=12, color=accent))
             self._status_ico.setVisible(True)
         else:
             self._status_ico.setVisible(False)
 
-        self._status_lbl.setText(device.status.label)
+        self._status_lbl.setText(disp.status_text)
         self._status_lbl.setStyleSheet(
             f"font-size: 10.5px; color: {accent.name()}; font-weight: 600;"
         )
@@ -387,6 +436,24 @@ class DeviceCard(QFrame):
             )
             menu.addAction(pin_act)
 
+        fav_act = QAction(
+            render_ui_icon("star_filled" if self.is_favorite else "star", 14, "#F59E0B" if self.is_favorite else ic_col),
+            "取消列表置顶" if self.is_favorite else "置顶到列表顶部",
+            menu,
+        )
+        fav_act.triggered.connect(
+            lambda: self.favorite_toggled.emit(self.device.device_id, not self.is_favorite)
+        )
+        menu.addAction(fav_act)
+
+        up_act = QAction(render_ui_icon("arrow_up", 14, ic_col), "上移一位", menu)
+        up_act.triggered.connect(lambda: self.move_requested.emit(self.device.device_id, -1))
+        menu.addAction(up_act)
+
+        down_act = QAction(render_ui_icon("arrow_down", 14, ic_col), "下移一位", menu)
+        down_act.triggered.connect(lambda: self.move_requested.emit(self.device.device_id, 1))
+        menu.addAction(down_act)
+
         menu.addSeparator()
 
         icon_act = QAction(render_ui_icon("image", 14, ic_col), "更换自定义图标图片...", menu)
@@ -412,5 +479,10 @@ class DeviceCard(QFrame):
                 lambda: self.reset_name_requested.emit(self.device.device_id)
             )
             menu.addAction(reset_act)
+
+        menu.addSeparator()
+        hide_act = QAction(render_ui_icon("eye_off", 14, ic_col), "隐藏此设备", menu)
+        hide_act.triggered.connect(lambda: self.hide_requested.emit(self.device.device_id))
+        menu.addAction(hide_act)
 
         menu.exec(self.mapToGlobal(pos))

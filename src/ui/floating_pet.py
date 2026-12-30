@@ -38,6 +38,7 @@ from PyQt6.QtWidgets import (
 )
 
 from src.config import AppConfig, clone_config
+from src.core.status import describe_device_battery
 from src.models import BatteryStatus, DeviceInfo
 from src.ui.brand_assets import get_device_visual_pixmap
 from src.ui.icons import battery_color, connection_color, render_ui_icon, render_ui_pixmap
@@ -212,7 +213,16 @@ class _PetDeviceRow(QFrame):
         initial: bool = False,
     ) -> None:
         is_dark = theme != "light"
-        accent = battery_color(device.battery_percent, device.status)
+        disp = describe_device_battery(device)
+        accent = (
+            QColor(get_palette(theme)["danger"])
+            if disp.is_warning
+            else (
+                QColor(get_palette(theme)["text_muted"])
+                if (disp.is_unknown or disp.is_offline)
+                else battery_color(device.battery_percent, device.status)
+            )
+        )
         conn_col = connection_color(device.connection)
         pal = get_palette(theme)
 
@@ -227,25 +237,22 @@ class _PetDeviceRow(QFrame):
         self._conn_lbl.setStyleSheet(
             f"background-color: {conn_col.name()}; color: #FFFFFF; border-radius: 4px; padding: 1px 5px; font-size: 9.5px; font-weight: 600;"
         )
-        self._status_lbl.setText(device.status.label)
+        self._status_lbl.setText(disp.status_text)
         self._status_lbl.setStyleSheet(f"font-size: 10px; color: {pal['text_muted']};")
 
-        if device.battery_percent is not None:
-            self._pct_lbl.setText(f"{device.battery_percent}%")
+        if disp.show_bar and device.battery_percent is not None:
+            self._pct_lbl.setText(disp.primary_text)
             self._pct_lbl.setStyleSheet(f"font-size: 14px; font-weight: 800; color: {accent.name()};")
             self._bar.setVisible(True)
             self._bar.set_theme(is_dark)
             self._bar.set_state(device.battery_percent, device.status, animate=not initial)
         else:
-            self._pct_lbl.setText("有线")
+            self._pct_lbl.setText(disp.short_text)
             self._pct_lbl.setStyleSheet(f"font-size: 12px; font-weight: 700; color: {accent.name()};")
             self._bar.setVisible(False)
 
-        if device.status == BatteryStatus.CHARGING:
-            self._state_ico.setPixmap(render_ui_pixmap("bolt", 12, accent))
-            self._state_ico.setVisible(True)
-        elif device.status == BatteryStatus.SLEEPING:
-            self._state_ico.setPixmap(render_ui_pixmap("sleep", 12, accent))
+        if disp.icon_name:
+            self._state_ico.setPixmap(render_ui_pixmap(disp.icon_name, 12, accent))
             self._state_ico.setVisible(True)
         else:
             self._state_ico.setVisible(False)
@@ -742,10 +749,16 @@ class FloatingPetWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
             self.hide()
 
+    def _pet_visible_devices(self) -> list[DeviceInfo]:
+        allowed = set(self._config.pet_device_ids)
+        if not allowed:
+            return list(self._devices)
+        return [d for d in self._devices if d.device_id in allowed]
+
     def update_devices(self, devices: list[DeviceInfo]) -> None:
         self._devices = list(devices)
         if self._config.floating_pet_enabled:
-            self._popup.update_devices(devices)
+            self._popup.update_devices(self._pet_visible_devices())
             if self._compact_mode:
                 self._update_compact_geometry(animate=False)
             self._reposition_popup_if_visible()
@@ -842,6 +855,7 @@ class FloatingPetWidget(QWidget):
     def _update_animation_interval(self) -> None:
         should_run = (
             self._config.floating_pet_enabled
+            and not self._config.low_power_mode
             and self.isVisible()
             and not self._compact_mode
             and (self._hovered or self._dragging or self._bounce_ticks > 0)
@@ -857,6 +871,7 @@ class FloatingPetWidget(QWidget):
     def _schedule_next_blink(self) -> None:
         if (
             self._config.floating_pet_enabled
+            and not self._config.low_power_mode
             and self.isVisible()
             and not self._compact_mode
         ):
@@ -914,7 +929,7 @@ class FloatingPetWidget(QWidget):
         p = QPainter(self)
         rect = QRectF(0, 0, float(self.width()), float(self.height()))
         if self._compact_mode:
-            draw_battery_rail(p, rect, self._devices, self._rail_layout, self._config.theme)
+            draw_battery_rail(p, rect, self._pet_visible_devices(), self._rail_layout, self._config.theme)
         else:
             draw_cyber_pet(p, rect, self._build_render_state())
         p.end()
@@ -954,7 +969,7 @@ class FloatingPetWidget(QWidget):
     def _show_popup(self) -> None:
         if not self._config.floating_pet_enabled or not self.isVisible() or self._dragging:
             return
-        self._popup.update_devices(self._devices)
+        self._popup.update_devices(self._pet_visible_devices())
         self._reposition_popup_if_visible(force=True)
         self._popup.show()
         self._popup.raise_()
@@ -1001,9 +1016,10 @@ class FloatingPetWidget(QWidget):
         layout_bounds = QSize(max(1, avail.width() - 16), max(1, avail.height() - 16))
         self._rail_layout = compute_battery_rail_layout(
             self._config.floating_pet_dock_edge,
-            len(self._devices),
+            len(self._pet_visible_devices()),
             layout_bounds,
             self._config.floating_pet_scale,
+            layout_mode=self._config.pet_rail_layout,
         )
         self.setFixedSize(self._rail_layout.size)
         rect = QRect(self.pos(), self.size())

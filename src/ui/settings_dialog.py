@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -26,7 +27,14 @@ from PyQt6.QtWidgets import (
 )
 
 from src.brands import SUPPORTED_BRANDS_SUMMARY
-from src.config import AppConfig, clone_config
+from src.config import (
+    AppConfig,
+    clone_config,
+    export_config,
+    import_config,
+    reset_config,
+)
+from src.core.diagnostics import sanitize_diagnostics
 from src.ui.icons import render_ui_icon
 from src.ui.theme import get_palette
 from src.ui.widgets_animated import (
@@ -204,6 +212,125 @@ class SettingsDialog(QDialog):
             )
         )
 
+        # Smart notifications
+        self._full_notify_chk = AnimatedToggleSwitch()
+        self._full_notify_chk.set_theme(is_dark)
+        self._full_notify_chk.setCheckedNoAnim(self._config.notify_full_charge)
+        gl.addWidget(
+            _make_setting_card(
+                "充满电提醒",
+                "设备由充电状态达到 100% / 已充满时发出通知",
+                self._full_notify_chk,
+            )
+        )
+
+        self._disc_notify_chk = AnimatedToggleSwitch()
+        self._disc_notify_chk.set_theme(is_dark)
+        self._disc_notify_chk.setCheckedNoAnim(self._config.notify_disconnect)
+        gl.addWidget(
+            _make_setting_card(
+                "设备断开提醒",
+                "无线设备从在线变为离线或休眠时发出提示（含防抖冷却）",
+                self._disc_notify_chk,
+            )
+        )
+
+        self._reconn_notify_chk = AnimatedToggleSwitch()
+        self._reconn_notify_chk.set_theme(is_dark)
+        self._reconn_notify_chk.setCheckedNoAnim(self._config.notify_reconnect)
+        gl.addWidget(
+            _make_setting_card(
+                "设备重连提醒",
+                "外设恢复在线连接时显示提示及当前电量",
+                self._reconn_notify_chk,
+            )
+        )
+
+        quiet_wrap = QWidget()
+        quiet_row = QHBoxLayout(quiet_wrap)
+        quiet_row.setContentsMargins(0, 0, 0, 0)
+        quiet_row.setSpacing(6)
+        self._quiet_start_edit = QLineEdit(self._config.quiet_hours_start)
+        self._quiet_start_edit.setFixedWidth(64)
+        self._quiet_start_edit.setPlaceholderText("23:00")
+        quiet_dash = QLabel("至")
+        quiet_dash.setProperty("role", "muted")
+        self._quiet_end_edit = QLineEdit(self._config.quiet_hours_end)
+        self._quiet_end_edit.setFixedWidth(64)
+        self._quiet_end_edit.setPlaceholderText("08:00")
+        quiet_row.addWidget(self._quiet_start_edit)
+        quiet_row.addWidget(quiet_dash)
+        quiet_row.addWidget(self._quiet_end_edit)
+
+        self._quiet_chk = AnimatedToggleSwitch()
+        self._quiet_chk.set_theme(is_dark)
+        self._quiet_chk.setCheckedNoAnim(self._config.quiet_hours_enabled)
+        gl.addWidget(
+            _make_setting_card(
+                "免打扰时段",
+                "在设定时间段内静默所有低电量与状态弹窗提醒（HH:MM 格式）",
+                self._quiet_chk,
+                extra_control=quiet_wrap,
+            )
+        )
+
+        # Low-power mode
+        self._low_power_chk = AnimatedToggleSwitch()
+        self._low_power_chk.set_theme(is_dark)
+        self._low_power_chk.setCheckedNoAnim(self._config.low_power_mode)
+        gl.addWidget(
+            _make_setting_card(
+                "低功耗动效与后台节能模式",
+                "关闭桌宠悬停与眨眼循环动画，并在主窗口隐藏时适度放宽轮询间隔",
+                self._low_power_chk,
+            )
+        )
+
+        # Hidden device restore
+        hidden_cnt = len(self._config.hidden_device_ids)
+        self._restore_hidden_btn = QPushButton(
+            f"恢复全部 ({hidden_cnt})" if hidden_cnt else "无隐藏设备"
+        )
+        self._restore_hidden_btn.setProperty("btnRole", "secondary")
+        self._restore_hidden_btn.setFixedHeight(34)
+        self._restore_hidden_btn.setEnabled(hidden_cnt > 0)
+        self._restore_hidden_btn.clicked.connect(self._restore_hidden_devices)
+        gl.addWidget(
+            _make_setting_card(
+                "已隐藏的设备",
+                "恢复在设备列表右键菜单中隐藏的所有外设卡片",
+                self._restore_hidden_btn,
+            )
+        )
+
+        # Config import / export / reset
+        cfg_wrap = QWidget()
+        cfg_row = QHBoxLayout(cfg_wrap)
+        cfg_row.setContentsMargins(0, 0, 0, 0)
+        cfg_row.setSpacing(6)
+        exp_btn = QPushButton("导出配置")
+        exp_btn.setProperty("btnRole", "secondary")
+        exp_btn.setFixedHeight(34)
+        exp_btn.clicked.connect(self._export_config)
+        imp_btn = QPushButton("导入配置")
+        imp_btn.setProperty("btnRole", "secondary")
+        imp_btn.setFixedHeight(34)
+        imp_btn.clicked.connect(self._import_config)
+        rst_btn = QPushButton("恢复默认")
+        rst_btn.setProperty("btnRole", "secondary")
+        rst_btn.setFixedHeight(34)
+        rst_btn.clicked.connect(self._reset_defaults)
+        cfg_row.addWidget(exp_btn)
+        cfg_row.addWidget(imp_btn)
+        cfg_row.addWidget(rst_btn)
+        gl.addWidget(
+            _make_setting_card(
+                "配置备份与重置",
+                "导出/导入 config.json 配置文件，或一键恢复出厂默认设置",
+                cfg_wrap,
+            )
+        )
+
         gl.addStretch()
         gen_scroll.setWidget(gen_host)
         self._tabs.addTab(gen_scroll, render_ui_icon("settings", 16, ic_sec), "常规设置")
@@ -321,6 +448,21 @@ class SettingsDialog(QDialog):
             )
         )
 
+        self._pet_rail_layout_combo = NoWheelComboBox()
+        self._pet_rail_layout_combo.setMinimumWidth(160)
+        self._pet_rail_layout_combo.addItem("随停靠边缘自动", "auto")
+        self._pet_rail_layout_combo.addItem("强制纵向排列", "vertical")
+        self._pet_rail_layout_combo.addItem("强制横向排列", "horizontal")
+        rail_idx = {"auto": 0, "vertical": 1, "horizontal": 2}.get(self._config.pet_rail_layout, 0)
+        self._pet_rail_layout_combo.setCurrentIndex(rail_idx)
+        pl.addWidget(
+            _make_setting_card(
+                "极简电量条排列方向",
+                "选择桌宠贴边收起后的紧凑电量条是随边缘自动切换还是固定横/纵排布",
+                self._pet_rail_layout_combo,
+            )
+        )
+
         pl.addStretch()
         pet_scroll.setWidget(pet_host)
         self._tabs.addTab(pet_scroll, render_ui_icon("pet", 16, ic_sec), "桌面宠物")
@@ -381,6 +523,16 @@ class SettingsDialog(QDialog):
         diag_bar.addWidget(export_diag_btn)
         dl.addLayout(diag_bar)
 
+        sanitize_row = QHBoxLayout()
+        sanitize_lbl = QLabel("导出时自动脱敏（隐藏蓝牙 MAC 地址与序列号）")
+        sanitize_lbl.setProperty("role", "muted")
+        self._sanitize_diag_chk = AnimatedToggleSwitch()
+        self._sanitize_diag_chk.set_theme(is_dark)
+        self._sanitize_diag_chk.setCheckedNoAnim(self._config.sanitize_diagnostics_export)
+        sanitize_row.addWidget(sanitize_lbl, stretch=1)
+        sanitize_row.addWidget(self._sanitize_diag_chk)
+        dl.addLayout(sanitize_row)
+
         self._diag_text = QPlainTextEdit()
         self._diag_text.setReadOnly(True)
         self._diag_text.setPlainText("正在加载诊断数据...")
@@ -436,20 +588,81 @@ class SettingsDialog(QDialog):
             "JSON Files (*.json)",
         )
         if file_path:
+            payload = (
+                sanitize_diagnostics(self._diag_payload)
+                if self._sanitize_diag_chk.isChecked()
+                else self._diag_payload
+            )
             Path(file_path).write_text(
-                json.dumps(self._diag_payload, ensure_ascii=False, indent=2),
+                json.dumps(payload, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-            QMessageBox.information(self, "导出成功", f"诊断报告已保存至：\n{file_path}")
+            tag = "（已脱敏）" if self._sanitize_diag_chk.isChecked() else ""
+            QMessageBox.information(self, "导出成功", f"诊断报告{tag}已保存至：\n{file_path}")
+
+    def _restore_hidden_devices(self) -> None:
+        self._config.hidden_device_ids.clear()
+        self._restore_hidden_btn.setText("已标记恢复（保存生效）")
+        self._restore_hidden_btn.setEnabled(False)
+
+    def _export_config(self) -> None:
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "导出配置文件",
+            str(Path.home() / "peripheral_battery_config.json"),
+            "JSON Files (*.json)",
+        )
+        if file_path:
+            try:
+                export_config(self._config, Path(file_path))
+                QMessageBox.information(self, "导出成功", f"配置已导出至：\n{file_path}")
+            except Exception as exc:
+                QMessageBox.warning(self, "导出失败", str(exc))
+
+    def _import_config(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "导入配置文件",
+            "",
+            "JSON Files (*.json)",
+        )
+        if file_path:
+            try:
+                imported = import_config(Path(file_path))
+                self._config = imported
+                self.config_saved.emit(self._config)
+                QMessageBox.information(self, "导入成功", "配置已导入并生效。")
+                self.accept()
+            except Exception as exc:
+                QMessageBox.warning(self, "导入失败", f"配置文件无效：{exc}")
+
+    def _reset_defaults(self) -> None:
+        ans = QMessageBox.question(
+            self,
+            "恢复默认设置",
+            "确定将所有设置恢复为默认值吗？（不会删除已保存的历史电量记录）",
+        )
+        if ans == QMessageBox.StandardButton.Yes:
+            self._config = reset_config()
+            self.config_saved.emit(self._config)
+            self.accept()
 
     def _save_and_accept(self) -> None:
         self._config.poll_interval_sec = int(self._poll_spin.value())
         self._config.enable_low_battery_notify = bool(self._notify_chk.isChecked())
         self._config.low_battery_threshold = int(self._thresh_spin.value())
+        self._config.notify_full_charge = bool(self._full_notify_chk.isChecked())
+        self._config.notify_disconnect = bool(self._disc_notify_chk.isChecked())
+        self._config.notify_reconnect = bool(self._reconn_notify_chk.isChecked())
+        self._config.quiet_hours_enabled = bool(self._quiet_chk.isChecked())
+        self._config.quiet_hours_start = self._quiet_start_edit.text().strip() or "23:00"
+        self._config.quiet_hours_end = self._quiet_end_edit.text().strip() or "08:00"
         self._config.close_to_tray = bool(self._close_tray_chk.isChecked())
         self._config.start_minimized = bool(self._start_min_chk.isChecked())
         self._config.auto_start = bool(self._auto_start_chk.isChecked())
         self._config.show_wired_without_battery = bool(self._show_wired_chk.isChecked())
+        self._config.low_power_mode = bool(self._low_power_chk.isChecked())
+        self._config.sanitize_diagnostics_export = bool(self._sanitize_diag_chk.isChecked())
         self._config.theme = str(self._theme_combo.currentData())
         self._config.tray_mode = str(self._tray_mode_combo.currentData())
 
@@ -460,6 +673,7 @@ class SettingsDialog(QDialog):
         self._config.floating_pet_keep_expanded = bool(self._pet_keep_exp_chk.isChecked())
         self._config.floating_pet_opacity = float(self._pet_opacity_slider.value()) / 100.0
         self._config.floating_pet_scale = float(self._pet_scale_combo.currentData())
+        self._config.pet_rail_layout = str(self._pet_rail_layout_combo.currentData())
 
         self._config.sanitize()
         self.config_saved.emit(self._config)

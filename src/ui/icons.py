@@ -13,13 +13,15 @@ from src.models import BatteryStatus, ConnectionType, DeviceCategory
 
 
 def battery_color(percent: Optional[int], status: BatteryStatus) -> QColor:
-    if status == BatteryStatus.WIRED_POWER or percent is None:
+    if status == BatteryStatus.WIRED_POWER:
         return QColor("#0EA5E9")
     if status == BatteryStatus.SLEEPING:
         return QColor("#94A3B8")
+    if percent is None:
+        return QColor("#64748B")
     if status == BatteryStatus.FULL:
         return QColor("#10B981")
-    if percent <= 15:
+    if percent == 0 or percent <= 15:
         return QColor("#EF4444")
     if percent <= 35:
         return QColor("#F59E0B")
@@ -209,6 +211,61 @@ _LUCIDE_SVGS: dict[str, str] = {
     "activity": (
         '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>'
     ),
+    "star": (
+        '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'
+    ),
+    "star_filled": (
+        '<polygon fill="{color}" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>'
+    ),
+    "eye_off": (
+        '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/>'
+        '<path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/>'
+        '<path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/>'
+        '<line x1="2" x2="22" y1="2" y2="22"/>'
+    ),
+    "history": (
+        '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>'
+        '<path d="M3 3v5h5"/>'
+        '<path d="M12 7v5l4 2"/>'
+    ),
+    "info": (
+        '<circle cx="12" cy="12" r="10"/>'
+        '<path d="M12 16v-4"/>'
+        '<path d="M12 8h.01"/>'
+    ),
+    "copy": (
+        '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>'
+        '<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'
+    ),
+    "upload": (
+        '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
+        '<polyline points="17 8 12 3 7 8"/>'
+        '<line x1="12" x2="12" y1="3" y2="15"/>'
+    ),
+    "arrow_up": (
+        '<path d="m18 15-6-6-6 6"/>'
+    ),
+    "arrow_down": (
+        '<path d="m6 9 6 6 6-6"/>'
+    ),
+    "bell": (
+        '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>'
+        '<path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>'
+    ),
+    "shield": (
+        '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>'
+    ),
+    "search": (
+        '<circle cx="11" cy="11" r="8"/>'
+        '<path d="m21 21-4.3-4.3"/>'
+    ),
+    "sliders": (
+        '<line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/>'
+        '<line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/>'
+        '<line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/>'
+        '<line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/>'
+        '<line x1="18" x2="22" y1="16" y2="16"/>'
+    ),
 }
 
 _UI_ICON_CACHE: dict[tuple[str, int, str, float], QPixmap] = {}
@@ -246,7 +303,7 @@ def render_ui_pixmap(
     renderer.render(p, QRectF(0, 0, float(size), float(size)))
     p.end()
 
-    if len(_UI_ICON_CACHE) >= 128:
+    if len(_UI_ICON_CACHE) >= 256:
         _UI_ICON_CACHE.pop(next(iter(_UI_ICON_CACHE)))
     _UI_ICON_CACHE[cache_key] = pm
     return pm

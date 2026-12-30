@@ -7,22 +7,30 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor
+from PyQt6.QtGui import QColor, QGuiApplication
 from PyQt6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
+    QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QPushButton,
     QScrollArea,
+    QStackedWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
 from src.config import AppConfig
 from src.controls.models import ControlResult, DeviceParam, ParamType
+from src.core.history import BatteryHistoryStore
+from src.core.status import describe_device_battery, format_voltage
 from src.models import DeviceCategory, DeviceInfo
 from src.ui.brand_assets import get_brand_logo_pixmap
+from src.ui.history_chart import BatteryHistoryChart
 from src.ui.icons import connection_color, render_ui_icon, render_ui_pixmap
 from src.ui.theme import get_palette
 from src.ui.widgets_animated import (
@@ -53,9 +61,16 @@ class DeviceControlPanel(QWidget):
     reset_icon_requested = pyqtSignal(str)
     device_threshold_changed = pyqtSignal(str, int)
 
-    def __init__(self, config: AppConfig, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        history_store: Optional[BatteryHistoryStore] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self._config = config
+        self._history_store = history_store
+        self._history_window_hours = 24
         self._device: Optional[DeviceInfo] = None
         self._params: list[DeviceParam] = []
         self._saved_values: dict[str, Any] = {}
@@ -64,6 +79,12 @@ class DeviceControlPanel(QWidget):
         self._loading = False
         self._saving = False
         self._build_ui()
+
+    def set_history_store(self, store: BatteryHistoryStore) -> None:
+        self._history_store = store
+        if self._device is not None:
+            self._refresh_history_view()
+            self._refresh_info_view()
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -148,7 +169,36 @@ class DeviceControlPanel(QWidget):
         hl.addLayout(info_col, stretch=1)
         root.addWidget(self._header_card)
 
-        # Scrollable controls body
+        # Sub-tab navigation bar (Controls | Battery History | Device Info)
+        self._subtab_bar = QFrame()
+        self._subtab_bar.setObjectName("SubTabBar")
+        st_lay = QHBoxLayout(self._subtab_bar)
+        st_lay.setContentsMargins(4, 0, 4, 0)
+        st_lay.setSpacing(6)
+        self._subtab_btns: list[QPushButton] = []
+        for idx, (lbl, ico_name) in enumerate(
+            (
+                ("参数控制", "sliders"),
+                ("电量历史", "history"),
+                ("设备信息", "info"),
+            )
+        ):
+            btn = QPushButton(lbl)
+            btn.setProperty("subTab", True)
+            btn.setCheckable(True)
+            btn.setChecked(idx == 0)
+            btn.setIconSize(QSize(14, 14))
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setProperty("_ico_name", ico_name)
+            btn.clicked.connect(lambda _chk, i=idx: self._switch_subtab(i))
+            st_lay.addWidget(btn)
+            self._subtab_btns.append(btn)
+        st_lay.addStretch()
+        root.addWidget(self._subtab_bar)
+
+        self._stack = QStackedWidget()
+
+        # Page 0: Scrollable controls body
         self._scroll = QScrollArea()
         self._scroll.setWidgetResizable(True)
         self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -160,7 +210,17 @@ class DeviceControlPanel(QWidget):
         self._body_layout.addStretch()
 
         self._scroll.setWidget(self._body)
-        root.addWidget(self._scroll, stretch=1)
+        self._stack.addWidget(self._scroll)
+
+        # Page 1: Battery history & runtime analytics
+        self._history_page = self._build_history_page()
+        self._stack.addWidget(self._history_page)
+
+        # Page 2: Complete device info table
+        self._info_page = self._build_info_page()
+        self._stack.addWidget(self._info_page)
+
+        root.addWidget(self._stack, stretch=1)
 
         # Sticky bottom action footer (outside QScrollArea)
         self._footer = QFrame()
@@ -203,6 +263,239 @@ class DeviceControlPanel(QWidget):
         self._save_btn.setIcon(
             render_ui_icon("save", 16, "#FFFFFF" if self._save_btn.isEnabled() else ic_muted)
         )
+        if hasattr(self, "_subtab_btns"):
+            for btn in self._subtab_btns:
+                ico = btn.property("_ico_name")
+                col = pal["accent"] if btn.isChecked() else pal["text_muted"]
+                btn.setIcon(render_ui_icon(str(ico), 14, col))
+
+    def _switch_subtab(self, index: int) -> None:
+        self._stack.setCurrentIndex(index)
+        for i, btn in enumerate(self._subtab_btns):
+            btn.blockSignals(True)
+            btn.setChecked(i == index)
+            btn.blockSignals(False)
+        self._refresh_action_icons()
+        if index == 1:
+            self._refresh_history_view()
+        elif index == 2:
+            self._refresh_info_view()
+        # Keep sticky save bar visible when on Controls tab (or if there are unsaved changes)
+        if self._device is not None:
+            self._footer.setVisible(index == 0 or self.has_unsaved_changes())
+
+    def _build_history_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 2, 2, 8)
+        lay.setSpacing(10)
+
+        sec = QFrame()
+        sec.setObjectName("ControlSection")
+        sl = QVBoxLayout(sec)
+        sl.setContentsMargins(16, 13, 16, 14)
+        sl.setSpacing(10)
+
+        top_row = QHBoxLayout()
+        hdr = QLabel("电量变化趋势与续航估算")
+        hdr.setProperty("role", "sectionTitle")
+        top_row.addWidget(hdr)
+        top_row.addStretch()
+
+        seg = QFrame()
+        seg.setObjectName("SegmentedGroup")
+        seg_l = QHBoxLayout(seg)
+        seg_l.setContentsMargins(3, 3, 3, 3)
+        seg_l.setSpacing(3)
+        self._btn_24h = QPushButton("24 小时")
+        self._btn_24h.setProperty("segmented", True)
+        self._btn_24h.setCheckable(True)
+        self._btn_24h.setChecked(True)
+        self._btn_24h.clicked.connect(lambda: self._set_history_window(24))
+        self._btn_7d = QPushButton("7 天")
+        self._btn_7d.setProperty("segmented", True)
+        self._btn_7d.setCheckable(True)
+        self._btn_7d.clicked.connect(lambda: self._set_history_window(24 * 7))
+        seg_l.addWidget(self._btn_24h)
+        seg_l.addWidget(self._btn_7d)
+        top_row.addWidget(seg)
+        sl.addLayout(top_row)
+
+        self._history_chart = BatteryHistoryChart()
+        self._history_chart.set_theme(self._config.theme)
+        sl.addWidget(self._history_chart)
+
+        # KPI stat cards row
+        kpi_grid = QGridLayout()
+        kpi_grid.setSpacing(8)
+        self._kpi_eta = self._make_kpi_card("预计剩余续航", "数据积累中")
+        self._kpi_rate = self._make_kpi_card("平均耗电/小时", "--")
+        self._kpi_last_chg = self._make_kpi_card("最近充电时间", "暂无记录")
+        self._kpi_drain = self._make_kpi_card("周期累计耗电", "--")
+        kpi_grid.addWidget(self._kpi_eta[0], 0, 0)
+        kpi_grid.addWidget(self._kpi_rate[0], 0, 1)
+        kpi_grid.addWidget(self._kpi_last_chg[0], 1, 0)
+        kpi_grid.addWidget(self._kpi_drain[0], 1, 1)
+        sl.addLayout(kpi_grid)
+
+        hint_lbl = QLabel("说明：当有效放电样本不足（低于 30 分钟或耗电小于 1%）时，预计续航会显示“数据积累中”，避免产生误导。")
+        hint_lbl.setProperty("role", "hint")
+        hint_lbl.setWordWrap(True)
+        sl.addWidget(hint_lbl)
+
+        lay.addWidget(sec)
+        lay.addStretch()
+        return page
+
+    def _make_kpi_card(self, title: str, value: str) -> tuple[QFrame, QLabel]:
+        card = QFrame()
+        card.setObjectName("KpiCard")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 9, 12, 9)
+        cl.setSpacing(3)
+        t_lbl = QLabel(title)
+        t_lbl.setProperty("role", "kpiLabel")
+        v_lbl = QLabel(value)
+        v_lbl.setProperty("role", "kpiValue")
+        cl.addWidget(t_lbl)
+        cl.addWidget(v_lbl)
+        return card, v_lbl
+
+    def _set_history_window(self, hours: int) -> None:
+        self._history_window_hours = hours
+        self._btn_24h.setChecked(hours <= 24)
+        self._btn_7d.setChecked(hours > 24)
+        self._refresh_history_view()
+
+    def _refresh_history_view(self) -> None:
+        if not hasattr(self, "_history_chart"):
+            return
+        self._history_chart.set_theme(self._config.theme)
+        if self._device is None or self._history_store is None:
+            self._history_chart.set_data([], self._history_window_hours)
+            self._kpi_eta[1].setText("数据积累中")
+            self._kpi_rate[1].setText("--")
+            self._kpi_last_chg[1].setText("暂无记录")
+            self._kpi_drain[1].setText("--")
+            return
+
+        summary = self._history_store.summarize(
+            self._device.device_id,
+            window_hours=self._history_window_hours,
+            current_percent=self._device.battery_percent,
+            current_status=self._device.status,
+        )
+        self._history_chart.set_data(summary.samples, self._history_window_hours)
+        self._kpi_eta[1].setText(summary.estimated_text)
+        self._kpi_rate[1].setText(
+            f"{summary.avg_drain_per_hour:.2f}% / 小时"
+            if summary.avg_drain_per_hour is not None
+            else "--"
+        )
+        self._kpi_last_chg[1].setText(
+            summary.last_charged_at.strftime("%m-%d %H:%M")
+            if summary.last_charged_at is not None
+            else "暂无记录"
+        )
+        self._kpi_drain[1].setText(
+            f"{summary.total_drain_pct:.0f}%" if summary.total_drain_pct > 0 else "0%"
+        )
+
+    def _build_info_page(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 2, 2, 8)
+        lay.setSpacing(10)
+
+        sec = QFrame()
+        sec.setObjectName("ControlSection")
+        sl = QVBoxLayout(sec)
+        sl.setContentsMargins(16, 13, 16, 14)
+        sl.setSpacing(10)
+
+        hdr_row = QHBoxLayout()
+        hdr = QLabel("完整设备参数与识别信息")
+        hdr.setProperty("role", "sectionTitle")
+        hdr_row.addWidget(hdr)
+        hdr_row.addStretch()
+        copy_btn = QPushButton("复制信息")
+        copy_btn.setProperty("btnRole", "secondary")
+        copy_btn.setFixedHeight(32)
+        copy_btn.setIcon(render_ui_icon("copy", 14, get_palette(self._config.theme)["text_secondary"]))
+        copy_btn.setIconSize(QSize(14, 14))
+        copy_btn.clicked.connect(self._copy_device_info)
+        hdr_row.addWidget(copy_btn)
+        sl.addLayout(hdr_row)
+
+        self._info_table = QTableWidget(0, 2)
+        self._info_table.setHorizontalHeaderLabels(["属性项", "当前值"])
+        self._info_table.verticalHeader().setVisible(False)
+        self._info_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._info_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self._info_table.setAlternatingRowColors(True)
+        self._info_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self._info_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self._info_table.verticalHeader().setDefaultSectionSize(28)
+        self._info_table.setMinimumHeight(330)
+        sl.addWidget(self._info_table)
+
+        lay.addWidget(sec)
+        return page
+
+    def _refresh_info_view(self) -> None:
+        if not hasattr(self, "_info_table") or self._device is None:
+            return
+        dev = self._device
+        disp = describe_device_battery(dev, low_threshold=self._config.low_battery_threshold)
+        custom_name = self._config.custom_names.get(dev.device_id, "")
+        fw = dev.extra.get("firmware_version") or ""
+        rssi = dev.extra.get("rssi")
+
+        rows: list[tuple[str, str]] = [
+            ("设备原始名称", dev.name),
+            ("自定义别名", custom_name or "未设置"),
+            ("品牌厂商", dev.brand),
+            ("设备分类", dev.category.label),
+            ("连接方式", dev.connection.label),
+            ("连接状态", "在线" if dev.is_online else ("休眠中" if disp.is_sleeping else "离线")),
+            ("电池显示", disp.primary_text),
+            ("电池状态", disp.status_text),
+            ("电池电压", format_voltage(dev.voltage_mv)),
+            ("通信协议", dev.protocol or "未知"),
+            ("硬件标识 VID / PID", f"0x{dev.vid:04X} / 0x{dev.pid:04X}" if (dev.vid is not None and dev.pid is not None) else "未知"),
+            ("固件版本", str(fw) if fw else "设备未上报"),
+            ("蓝牙 MAC", dev.bt_address or "不适用"),
+            ("更新时间", dev.last_updated.strftime("%Y-%m-%d %H:%M:%S")),
+            ("设备唯一 ID", dev.device_id),
+        ]
+        if rssi is not None:
+            rows.insert(12, ("信号强度 RSSI", f"{rssi} dBm"))
+
+        if self._history_store is not None and dev.battery_percent is not None:
+            summary = self._history_store.summarize(
+                dev.device_id,
+                window_hours=24,
+                current_percent=dev.battery_percent,
+                current_status=dev.status,
+            )
+            rows.insert(9, ("预计剩余续航", summary.estimated_text))
+
+        self._info_table.setRowCount(len(rows))
+        for r_idx, (k, v) in enumerate(rows):
+            self._info_table.setItem(r_idx, 0, QTableWidgetItem(k))
+            self._info_table.setItem(r_idx, 1, QTableWidgetItem(v))
+
+    def _copy_device_info(self) -> None:
+        if self._device is None:
+            return
+        lines: list[str] = []
+        for r in range(self._info_table.rowCount()):
+            k = self._info_table.item(r, 0).text()
+            v = self._info_table.item(r, 1).text()
+            lines.append(f"{k}: {v}")
+        cb = QGuiApplication.clipboard()
+        if cb is not None:
+            cb.setText("\n".join(lines))
 
     def update_config(self, config: AppConfig) -> None:
         old_theme = self._config.theme
@@ -212,6 +505,8 @@ class DeviceControlPanel(QWidget):
             self._update_header(self._device)
             if old_theme != config.theme and not self._loading:
                 self._render_params()
+            self._refresh_history_view()
+            self._refresh_info_view()
 
     def current_device_id(self) -> Optional[str]:
         return self._device.device_id if self._device is not None else None
@@ -239,6 +534,8 @@ class DeviceControlPanel(QWidget):
         changed_id = self._device is None or self._device.device_id != device.device_id
         self._device = device
         self._update_header(device, animate_gauge=not changed_id)
+        self._refresh_history_view()
+        self._refresh_info_view()
 
         if changed_id or force_reload:
             self._loading = True
@@ -301,7 +598,9 @@ class DeviceControlPanel(QWidget):
 
     def _set_empty_state(self) -> None:
         self._header_card.hide()
+        self._subtab_bar.hide()
         self._footer.hide()
+        self._stack.setCurrentIndex(0)
         self._clear_body()
         card = QFrame()
         card.setObjectName("EmptyCard")
@@ -325,7 +624,8 @@ class DeviceControlPanel(QWidget):
 
     def _update_header(self, dev: DeviceInfo, animate_gauge: bool = True) -> None:
         self._header_card.show()
-        self._footer.show()
+        self._subtab_bar.show()
+        self._footer.setVisible(self._stack.currentIndex() == 0 or self.has_unsaved_changes())
         is_dark = self._config.theme != "light"
         pal = get_palette(self._config.theme)
 
@@ -360,13 +660,15 @@ class DeviceControlPanel(QWidget):
         if dev.vid is not None and dev.pid is not None:
             meta_parts.append(f"VID/PID：{dev.vid:04X}:{dev.pid:04X}")
         if dev.voltage_mv:
-            meta_parts.append(f"电池电压：{dev.voltage_mv} mV")
-        if dev.bt_address:
-            meta_parts.append(f"MAC：{dev.bt_address}")
+            meta_parts.append(f"电压：{dev.voltage_mv} mV")
+        fw = dev.extra.get("firmware_version")
+        if fw:
+            meta_parts.append(f"固件：{fw}")
+        meta_parts.append(f"更新：{dev.last_updated.strftime('%H:%M:%S')}")
         self._meta_lbl.setText("  ·  ".join(meta_parts))
 
-        has_bat = dev.battery_percent is not None
-        self._pin_btn.setVisible(has_bat)
+        disp = describe_device_battery(dev, low_threshold=self._config.low_battery_threshold)
+        self._pin_btn.setVisible(disp.show_pin)
         is_pinned = (
             self._config.tray_mode == "pinned"
             and self._config.pinned_device_id == dev.device_id
@@ -454,9 +756,9 @@ class DeviceControlPanel(QWidget):
         if self._device is None:
             self._footer.hide()
             return
-        self._footer.show()
         dirty_cnt = len(self.dirty_changes())
         is_dirty = dirty_cnt > 0
+        self._footer.setVisible(self._stack.currentIndex() == 0 or is_dirty)
 
         if self._footer.property("dirty") != ("true" if is_dirty else "false"):
             self._footer.setProperty("dirty", "true" if is_dirty else "false")

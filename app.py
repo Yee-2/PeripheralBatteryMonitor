@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from src.config import AppConfig, get_log_path, load_config, save_config, set_auto_start
 from src.controls.models import ControlResult
+from src.core.history import BatteryHistoryStore
 from src.core.hotplug import WinDeviceChangeFilter
 from src.core.monitor import DeviceMonitorWorker
 from src.models import DeviceInfo
@@ -78,9 +79,10 @@ class AppController(QObject):
         self.logger = logger
         self.config = load_config()
         self.app.setStyleSheet(get_stylesheet(self.config.theme))
+        self.history_store = BatteryHistoryStore()
 
         self.guard = SingleInstanceGuard(self)
-        self.window = MainWindow(self.config)
+        self.window = MainWindow(self.config, history_store=self.history_store)
         self.tray = TrayController(self.config)
         self.floating_pet = FloatingPetWidget(self.config)
         self._active_settings_dialog: Optional[Any] = None
@@ -88,7 +90,7 @@ class AppController(QObject):
         self._pending_threshold_results: dict[str, ControlResult] = {}
 
         self.worker_thread = QThread()
-        self.worker = DeviceMonitorWorker(self.config)
+        self.worker = DeviceMonitorWorker(self.config, history_store=self.history_store)
         self.worker.moveToThread(self.worker_thread)
 
         self.control_thread: Optional[QThread] = None
@@ -109,6 +111,7 @@ class AppController(QObject):
         self.worker.scan_started.connect(lambda: self.window.set_scanning(True))
         self.worker.devices_updated.connect(self._on_devices_updated)
         self.worker.low_battery_alerts.connect(self.tray.show_low_battery_alerts)
+        self.worker.smart_alerts.connect(self.tray.show_smart_alerts)
         self.worker.diagnostics_ready.connect(self._on_diagnostics_ready)
         self.worker.scan_error.connect(self._on_scan_error)
 
@@ -122,6 +125,9 @@ class AppController(QObject):
         self.window.floating_pet_toggled.connect(self._on_floating_pet_toggled)
         self.window.theme_toggle_requested.connect(self._on_theme_toggle)
         self.window.pin_toggled.connect(self._on_pin_toggled)
+        self.window.favorite_toggled.connect(self._on_favorite_toggled)
+        self.window.hide_device_requested.connect(self._on_hide_device)
+        self.window.move_device_requested.connect(self._on_move_device)
         self.window.rename_device_requested.connect(self._on_rename_device)
         self.window.reset_device_name_requested.connect(self._on_reset_name)
         self.window.change_icon_requested.connect(self._on_change_icon)
@@ -129,6 +135,7 @@ class AppController(QObject):
         self.window.device_threshold_changed.connect(self._on_device_threshold_changed)
         self.window.reload_params_requested.connect(self._on_panel_reload_requested)
         self.window.window_shown.connect(self._load_deferred_device_params)
+        self.window.window_visibility_changed.connect(self.worker.set_window_visible)
         self.window.param_apply_requested.connect(self.request_apply_param.emit)
         self.window.params_save_requested.connect(self._on_params_save_requested)
         self.window.minimized_to_tray.connect(self.tray.show_minimized_hint)
@@ -312,6 +319,36 @@ class AppController(QObject):
                 self.config.tray_mode = "lowest"
                 self.config.pinned_device_id = ""
                 self.window.show_toast("已恢复自动显示最低电量设备", ok=True)
+        self._apply_config(self.config)
+
+    def _on_favorite_toggled(self, device_id: str, checked: bool) -> None:
+        favs = list(self.config.favorite_device_ids)
+        if checked and device_id not in favs:
+            favs.insert(0, device_id)
+            self.window.show_toast("已置顶到设备列表顶部", ok=True)
+        elif not checked and device_id in favs:
+            favs.remove(device_id)
+            self.window.show_toast("已取消列表置顶", ok=True)
+        self.config.favorite_device_ids = favs
+        self._apply_config(self.config)
+
+    def _on_hide_device(self, device_id: str) -> None:
+        if device_id not in self.config.hidden_device_ids:
+            self.config.hidden_device_ids.append(device_id)
+            self._apply_config(self.config)
+            self.window.show_toast("已隐藏设备（可在设置中恢复显示）", ok=True)
+
+    def _on_move_device(self, device_id: str, delta: int) -> None:
+        current_ids = [d.device_id for d in self.window._visible_devices()]
+        if device_id not in current_ids:
+            return
+        idx = current_ids.index(device_id)
+        new_idx = max(0, min(len(current_ids) - 1, idx + int(delta)))
+        if new_idx == idx:
+            return
+        current_ids.pop(idx)
+        current_ids.insert(new_idx, device_id)
+        self.config.device_order = current_ids
         self._apply_config(self.config)
 
     def _on_tray_pin_clicked(self, device_id: str) -> None:

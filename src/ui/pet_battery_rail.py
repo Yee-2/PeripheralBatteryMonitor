@@ -64,14 +64,23 @@ def compute_battery_rail_layout(
     device_count: int,
     available_size: QSize,
     scale: float = 1.0,
+    layout_mode: str = "auto",
 ) -> BatteryRailLayout:
-    """Compute compact rail geometry; orient cells toward the dock edge and wrap as needed."""
+    """Compute compact rail geometry; orient cells toward the dock edge or explicit layout mode."""
     if edge not in ("left", "right", "top", "bottom"):
         raise ValueError(f"Unsupported dock edge: {edge}")
     if device_count < 0:
         raise ValueError("device_count cannot be negative")
 
-    orientation = "vertical" if edge in ("left", "right") else "horizontal"
+    if layout_mode == "vertical":
+        effective_edge = "right"
+        orientation = "vertical"
+    elif layout_mode == "horizontal":
+        effective_edge = "bottom"
+        orientation = "horizontal"
+    else:
+        effective_edge = edge
+        orientation = "vertical" if edge in ("left", "right") else "horizontal"
     requested_scale = max(0.65, min(1.4, float(scale)))
     if device_count == 0:
         unit_scale = requested_scale
@@ -82,7 +91,7 @@ def compute_battery_rail_layout(
         height = min(float(available_size.height()), cell_h + 2 * padding)
         return BatteryRailLayout(QSize(max(1, round(width)), max(1, round(height))), (), orientation)
 
-    rows, columns, fit_factor = _grid_for_edge(edge, device_count, available_size, requested_scale)
+    rows, columns, fit_factor = _grid_for_edge(effective_edge, device_count, available_size, requested_scale)
     unit_scale = requested_scale * fit_factor
     cell_w = 30.0 * unit_scale
     cell_h = 36.0 * unit_scale

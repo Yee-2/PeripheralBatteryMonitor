@@ -19,6 +19,7 @@ from src.backends.bt_pnp import (
 from src.backends.hid_transport import (
     SP_DEVINFO_DATA,
     _is_valid_handle,
+    device_io_guard,
     enumerate_hid_devices,
     group_hid_nodes,
 )
@@ -190,7 +191,7 @@ def _is_peripheral_fallback_group(
 
     # Exclude generic receiver dongles that didn't respond (sleeping mouse/headset)
     # unless explicitly wired
-    if "receiver" in name_low or "dongle" in name_low:
+    if any(tok in name_low for tok in ("receiver", "dongle", "nano transceiver", "2.4g adapter", "接收器")):
         return False, False
 
     return (has_kbd_or_mouse or has_audio), has_audio
@@ -255,18 +256,19 @@ class UsbHidBackend(BatteryBackend):
             }
 
             matched_devices: list[DeviceInfo] = []
-            for handler in self.handlers:
-                try:
-                    if not handler.can_handle(group):
-                        continue
-                    devs = handler.query(group)
-                    if devs:
-                        matched_devices.extend(devs)
-                        group_diag["matched_protocol"] = handler.name
-                        group_diag["devices_found"] = len(devs)
-                        break
-                except Exception as exc:
-                    group_diag.setdefault("errors", []).append(f"{handler.name}: {exc}")
+            with device_io_guard(group.container_key):
+                for handler in self.handlers:
+                    try:
+                        if not handler.can_handle(group):
+                            continue
+                        devs = handler.query(group)
+                        if devs:
+                            matched_devices.extend(devs)
+                            group_diag["matched_protocol"] = handler.name
+                            group_diag["devices_found"] = len(devs)
+                            break
+                    except Exception as exc:
+                        group_diag.setdefault("errors", []).append(f"{handler.name}: {exc}")
 
             if matched_devices:
                 matched_keys.add(group.container_key)

@@ -9,6 +9,7 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QMenu, QSystemTrayIcon
 
 from src.config import AppConfig
+from src.core.status import describe_device_battery
 from src.models import BatteryStatus, DeviceInfo
 from src.ui.icons import create_app_icon, create_tray_icon, render_ui_icon
 from src.ui.theme import get_palette
@@ -87,11 +88,19 @@ class TrayController(QObject):
                 name = self._display_name(d)
                 if len(name) > 18:
                     name = name[:16] + ".."
-                if d.battery_percent is not None:
-                    chg = "⚡" if d.status == BatteryStatus.CHARGING else ""
-                    lines.append(f"{name}: {d.battery_percent}%{chg} ({d.connection.label})")
+                disp = describe_device_battery(d, low_threshold=self._config.low_battery_threshold)
+                if disp.is_charging:
+                    lines.append(f"{name}: {disp.short_text}⚡ ({d.connection.label})")
+                elif disp.is_sleeping:
+                    lines.append(f"{name}: {disp.short_text} (休眠)")
+                elif disp.is_offline:
+                    lines.append(f"{name}: 离线")
+                elif disp.is_wired:
+                    lines.append(f"{name}: 有线供电")
+                elif disp.is_unknown:
+                    lines.append(f"{name}: 电量未知 ({d.connection.label})")
                 else:
-                    lines.append(f"{name}: {d.status.label}")
+                    lines.append(f"{name}: {disp.short_text} ({d.connection.label})")
             tip = "\n".join(lines)
             if len(tip) > 125:
                 tip = tip[:122] + "..."
@@ -106,10 +115,9 @@ class TrayController(QObject):
         if self._devices:
             for dev in self._devices:
                 name = self._display_name(dev)
-                if dev.battery_percent is not None:
-                    chg = " (充电中)" if dev.status == BatteryStatus.CHARGING else ""
-                    slp = " (休眠)" if dev.status == BatteryStatus.SLEEPING else ""
-                    label = f"{dev.category.label} · {name}  —  {dev.battery_percent}%{chg}{slp}"
+                disp = describe_device_battery(dev, low_threshold=self._config.low_battery_threshold)
+                if disp.show_pin and dev.battery_percent is not None:
+                    label = f"{dev.category.label} · {name}  —  {disp.primary_text} ({disp.status_text})"
                     act = QAction(label, self._menu)
                     act.setCheckable(True)
                     act.setChecked(
@@ -122,7 +130,7 @@ class TrayController(QObject):
                     self._menu.addAction(act)
                 else:
                     act = QAction(
-                        f"{dev.category.label} · {name}  —  {dev.status.label}",
+                        f"{dev.category.label} · {name}  —  {disp.status_text}",
                         self._menu,
                     )
                     act.setEnabled(False)
@@ -193,4 +201,22 @@ class TrayController(QObject):
             "\n".join(lines) + "\n请及时充电以防断联。",
             QSystemTrayIcon.MessageIcon.Warning,
             5000,
+        )
+
+    def show_smart_alerts(self, alerts: list) -> None:
+        if not alerts or not self._tray.supportsMessages():
+            return
+        first = alerts[0]
+        title = getattr(first, "title", "外设状态提醒")
+        if len(alerts) == 1:
+            dev_name = self._display_name(first.device) if hasattr(first, "device") else ""
+            raw_msg = getattr(first, "message", "")
+            msg = raw_msg.replace(first.device.name, dev_name, 1) if dev_name else raw_msg
+        else:
+            msg = "\n".join(getattr(a, "message", "") for a in alerts[:4])
+        self._tray.showMessage(
+            title,
+            msg,
+            QSystemTrayIcon.MessageIcon.Information,
+            4000,
         )

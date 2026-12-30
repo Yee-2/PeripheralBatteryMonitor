@@ -376,6 +376,38 @@ QFrame#DetailHeaderCard, QFrame#ControlSection, QFrame#SettingCard {
     border: 1px solid #253349;
     border-radius: 13px;
 }
+QFrame#KpiCard {
+    background-color: #0F172A;
+    border: 1px solid #253349;
+    border-radius: 10px;
+}
+QLabel[role="kpiLabel"] {
+    color: #94A3B8;
+    font-size: 10.5px;
+    font-weight: 500;
+}
+QLabel[role="kpiValue"] {
+    color: #F1F5F9;
+    font-size: 14px;
+    font-weight: 700;
+}
+QPushButton[subTab="true"] {
+    background-color: transparent;
+    color: #94A3B8;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0px;
+    padding: 7px 14px;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+QPushButton[subTab="true"]:hover {
+    color: #E2E8F0;
+}
+QPushButton[subTab="true"]:checked {
+    color: #38BDF8;
+    border-bottom: 2px solid #38BDF8;
+}
 QFrame#SettingCard:hover {
     border-color: #334561;
     background-color: #192439;
@@ -888,6 +920,38 @@ QFrame#DetailHeaderCard, QFrame#ControlSection, QFrame#SettingCard {
     background-color: #FFFFFF;
     border: 1px solid #E2E8F0;
     border-radius: 13px;
+}
+QFrame#KpiCard {
+    background-color: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    border-radius: 10px;
+}
+QLabel[role="kpiLabel"] {
+    color: #64748B;
+    font-size: 10.5px;
+    font-weight: 500;
+}
+QLabel[role="kpiValue"] {
+    color: #0F172A;
+    font-size: 14px;
+    font-weight: 700;
+}
+QPushButton[subTab="true"] {
+    background-color: transparent;
+    color: #64748B;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0px;
+    padding: 7px 14px;
+    font-size: 12.5px;
+    font-weight: 600;
+}
+QPushButton[subTab="true"]:hover {
+    color: #0F172A;
+}
+QPushButton[subTab="true"]:checked {
+    color: #0284C7;
+    border-bottom: 2px solid #0284C7;
 }
 QFrame#SettingCard:hover {
     border-color: #CBD5E1;

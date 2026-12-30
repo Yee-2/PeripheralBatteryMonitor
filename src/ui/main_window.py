@@ -13,6 +13,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -24,6 +25,8 @@ from PyQt6.QtWidgets import (
 
 from src.config import AppConfig
 from src.controls.models import ControlResult, DeviceParam
+from src.core.history import BatteryHistoryStore
+from src.core.status import describe_device_battery
 from src.models import BatteryStatus, ConnectionType, DeviceCategory, DeviceInfo
 from src.ui.control_panel import DeviceControlPanel
 from src.ui.device_card import DeviceCard
@@ -40,6 +43,9 @@ class MainWindow(QMainWindow):
     floating_pet_toggled = pyqtSignal(bool)
     theme_toggle_requested = pyqtSignal()
     pin_toggled = pyqtSignal(str, bool)
+    favorite_toggled = pyqtSignal(str, bool)
+    hide_device_requested = pyqtSignal(str)
+    move_device_requested = pyqtSignal(str, int)
     rename_device_requested = pyqtSignal(str, str)
     reset_device_name_requested = pyqtSignal(str)
     change_icon_requested = pyqtSignal(str, str)  # (device_id, file_path)
@@ -50,22 +56,30 @@ class MainWindow(QMainWindow):
     reload_params_requested = pyqtSignal(object)  # DeviceInfo
     minimized_to_tray = pyqtSignal()
     window_shown = pyqtSignal()
+    window_visibility_changed = pyqtSignal(bool)
 
-    def __init__(self, config: AppConfig, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        config: AppConfig,
+        history_store: Optional[BatteryHistoryStore] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self._config = config
+        self._history_store = history_store
         self._devices: list[DeviceInfo] = []
         self._cards: dict[str, DeviceCard] = {}
         self._known_ids: set[str] = set()
         self._selected_id: Optional[str] = None
         self._active_filter: Optional[DeviceCategory] = None
+        self._search_query: str = ""
         self._empty_card: Optional[QFrame] = None
         self._force_quit = False
         self._shown_tray_hint = False
         self._is_scanning = False
         self._pending_after_save: Optional[Callable[[], None]] = None
 
-        self.setWindowTitle("外设电量监控 · Peripheral Battery Monitor")
+        self.setWindowTitle("外设电量监控 · Peripheral Battery Monitor v3.1.0")
         self.setWindowIcon(create_app_icon())
         self.resize(1040, 710)
         self.setMinimumSize(860, 580)
@@ -215,6 +229,13 @@ class MainWindow(QMainWindow):
             self._filter_buttons[cat] = btn
         left_layout.addWidget(filter_track)
 
+        self._search_input = QLineEdit()
+        self._search_input.setPlaceholderText("搜索设备名称、品牌或协议...")
+        self._search_input.setClearButtonEnabled(True)
+        self._search_input.setFixedHeight(32)
+        self._search_input.textChanged.connect(self._on_search_changed)
+        left_layout.addWidget(self._search_input)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -227,7 +248,7 @@ class MainWindow(QMainWindow):
         left_layout.addWidget(scroll, stretch=1)
 
         # Right pane: DeviceControlPanel
-        self._control_panel = DeviceControlPanel(self._config)
+        self._control_panel = DeviceControlPanel(self._config, history_store=self._history_store)
         self._control_panel.param_apply_requested.connect(self.param_apply_requested.emit)
         self._control_panel.params_save_requested.connect(self.params_save_requested.emit)
         self._control_panel.reload_params_requested.connect(self._on_panel_reload_requested)
@@ -264,6 +285,10 @@ class MainWindow(QMainWindow):
             else:
                 ic_col = pal["text_muted"]
             btn.setIcon(render_ui_icon(self._filter_icon_names[cat], 14, ic_col))
+
+    def _on_search_changed(self, text: str) -> None:
+        self._search_query = text.strip().lower()
+        self._render_cards()
 
     def _set_filter(self, category: Optional[DeviceCategory]) -> None:
         self._active_filter = category
@@ -381,13 +406,24 @@ class MainWindow(QMainWindow):
         self._control_panel.set_device(dev, force_reload=False)
 
     def _visible_devices(self) -> list[DeviceInfo]:
-        if self._config.show_wired_without_battery:
-            return list(self._devices)
-        return [
-            d
-            for d in self._devices
-            if not (d.battery_percent is None and d.connection == ConnectionType.WIRED)
-        ]
+        hidden = set(self._config.hidden_device_ids)
+        items = [d for d in self._devices if d.device_id not in hidden]
+        if not self._config.show_wired_without_battery:
+            items = [
+                d
+                for d in items
+                if not (d.battery_percent is None and d.status == BatteryStatus.WIRED_POWER)
+            ]
+        # Sort: favorites first -> explicit custom order -> original backend order
+        fav_set = set(self._config.favorite_device_ids)
+        order_map = {did: idx for idx, did in enumerate(self._config.device_order)}
+        items.sort(
+            key=lambda d: (
+                0 if d.device_id in fav_set else 1,
+                order_map.get(d.device_id, 10000),
+            )
+        )
+        return items
 
     def _remove_empty_card(self) -> None:
         if self._empty_card is not None:
@@ -427,6 +463,16 @@ class MainWindow(QMainWindow):
             if self._active_filter is None
             else [d for d in visible if d.category == self._active_filter]
         )
+        if self._search_query:
+            q = self._search_query
+            filtered = [
+                d
+                for d in filtered
+                if q in self._config.custom_names.get(d.device_id, d.name).lower()
+                or q in d.name.lower()
+                or q in d.brand.lower()
+                or q in (d.protocol or "").lower()
+            ]
 
         if not filtered:
             for did, card in list(self._cards.items()):
@@ -476,6 +522,12 @@ class MainWindow(QMainWindow):
                 self._config.tray_mode == "pinned"
                 and self._config.pinned_device_id == dev.device_id
             )
+            is_favorite = dev.device_id in self._config.favorite_device_ids
+            low_thresh = int(
+                self._config.device_low_thresholds.get(
+                    dev.device_id, self._config.low_battery_threshold
+                )
+            )
             is_selected = dev.device_id == self._selected_id
 
             existing = self._cards.get(dev.device_id)
@@ -485,7 +537,9 @@ class MainWindow(QMainWindow):
                     display_name=display_name,
                     custom_icon_path=custom_ico,
                     is_pinned=is_pinned,
+                    is_favorite=is_favorite,
                     is_selected=is_selected,
+                    low_threshold=low_thresh,
                     theme=self._config.theme,
                     initial=False,
                 )
@@ -500,13 +554,18 @@ class MainWindow(QMainWindow):
                     display_name=display_name,
                     custom_icon_path=custom_ico,
                     is_pinned=is_pinned,
+                    is_favorite=is_favorite,
                     is_selected=is_selected,
+                    low_threshold=low_thresh,
                     theme=self._config.theme,
                     animate_entrance=is_new,
                     entrance_delay_ms=min(idx * 40, 200),
                 )
                 card.selected.connect(self._on_card_selected)
                 card.pin_toggled.connect(self.pin_toggled.emit)
+                card.favorite_toggled.connect(self.favorite_toggled.emit)
+                card.hide_requested.connect(self.hide_device_requested.emit)
+                card.move_requested.connect(self.move_device_requested.emit)
                 card.rename_requested.connect(self._prompt_rename)
                 card.reset_name_requested.connect(self.reset_device_name_requested.emit)
                 card.change_icon_requested.connect(self._prompt_change_icon)
@@ -578,6 +637,11 @@ class MainWindow(QMainWindow):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self.window_shown.emit()
+        self.window_visibility_changed.emit(True)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.window_visibility_changed.emit(False)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self._force_quit and self._config.close_to_tray:
