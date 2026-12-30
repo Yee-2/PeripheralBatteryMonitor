@@ -478,9 +478,9 @@ class PetDevicePopup(QWidget):
 
     def _adjust_popup_height(self, count: int) -> None:
         visible_rows = max(1, min(5, count))
-        row_h = 64 if count > 0 else 72
-        target_h = 58 + visible_rows * row_h
-        self.setFixedHeight(min(400, target_h))
+        row_h = 74 if count > 0 else 72
+        target_h = 64 + visible_rows * row_h
+        self.setFixedHeight(min(440, target_h))
 
     def row_count(self) -> int:
         return len(self._rows)

@@ -156,6 +156,7 @@ class DeviceControlPanel(QWidget):
         self._pin_btn = QPushButton("置顶托盘")
         self._pin_btn.setObjectName("PinButton")
         self._pin_btn.setCheckable(True)
+        self._pin_btn.setFixedHeight(40)
         self._pin_btn.setIconSize(QSize(16, 16))
         self._pin_btn.clicked.connect(self._on_pin_clicked)
 
@@ -178,9 +179,9 @@ class DeviceControlPanel(QWidget):
         self._subtab_btns: list[QPushButton] = []
         for idx, (lbl, ico_name) in enumerate(
             (
-                ("参数控制", "sliders"),
-                ("电量历史", "history"),
-                ("设备信息", "info"),
+                (" 参数控制", "sliders"),
+                (" 电量历史", "history"),
+                (" 设备信息", "info"),
             )
         ):
             btn = QPushButton(lbl)
@@ -300,6 +301,9 @@ class DeviceControlPanel(QWidget):
         hdr = QLabel("电量变化趋势与续航估算")
         hdr.setProperty("role", "sectionTitle")
         top_row.addWidget(hdr)
+        legend_lbl = QLabel("● 充电节点")
+        legend_lbl.setStyleSheet(f"color: {get_palette(self._config.theme)['warning']}; font-size: 11px; font-weight: 600; margin-left: 8px;")
+        top_row.addWidget(legend_lbl)
         top_row.addStretch()
 
         seg = QFrame()
@@ -402,6 +406,9 @@ class DeviceControlPanel(QWidget):
         )
 
     def _build_info_page(self) -> QWidget:
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 2, 2, 8)
@@ -433,14 +440,16 @@ class DeviceControlPanel(QWidget):
         self._info_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._info_table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
         self._info_table.setAlternatingRowColors(True)
+        self._info_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._info_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self._info_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._info_table.verticalHeader().setDefaultSectionSize(28)
-        self._info_table.setMinimumHeight(330)
         sl.addWidget(self._info_table)
 
         lay.addWidget(sec)
-        return page
+        lay.addStretch()
+        scroll.setWidget(page)
+        return scroll
 
     def _refresh_info_view(self) -> None:
         if not hasattr(self, "_info_table") or self._device is None:
@@ -462,7 +471,7 @@ class DeviceControlPanel(QWidget):
             ("电池状态", disp.status_text),
             ("电池电压", format_voltage(dev.voltage_mv)),
             ("通信协议", dev.protocol or "未知"),
-            ("硬件标识 VID / PID", f"0x{dev.vid:04X} / 0x{dev.pid:04X}" if (dev.vid is not None and dev.pid is not None) else "未知"),
+            ("硬件标识", f"0x{dev.vid:04X} / 0x{dev.pid:04X}" if (dev.vid is not None and dev.pid is not None) else "未知"),
             ("固件版本", str(fw) if fw else "设备未上报"),
             ("蓝牙 MAC", dev.bt_address or "不适用"),
             ("更新时间", dev.last_updated.strftime("%Y-%m-%d %H:%M:%S")),
@@ -484,6 +493,9 @@ class DeviceControlPanel(QWidget):
         for r_idx, (k, v) in enumerate(rows):
             self._info_table.setItem(r_idx, 0, QTableWidgetItem(k))
             self._info_table.setItem(r_idx, 1, QTableWidgetItem(v))
+        self._info_table.resizeColumnToContents(0)
+        hdr_h = max(28, self._info_table.horizontalHeader().height())
+        self._info_table.setFixedHeight(hdr_h + len(rows) * 28 + 4)
 
     def _copy_device_info(self) -> None:
         if self._device is None:

@@ -53,9 +53,13 @@ class PhysicalHidGroup:
         for node in self.nodes:
             if node.product and not node.product.lower().startswith("usb receiver"):
                 return node.product.strip()
+        if self.product and not self.product.lower().startswith("usb receiver"):
+            return self.product.strip()
+        if fallback:
+            return fallback
         if self.product:
             return self.product.strip()
-        return fallback or f"USB Device {self.vid:04X}:{self.pid:04X}"
+        return f"USB Device {self.vid:04X}:{self.pid:04X}"
 
     def all_usages(self) -> list[tuple[Optional[int], int, int]]:
         return [(n.interface_num, n.usage_page, n.usage) for n in self.nodes]

@@ -27,8 +27,8 @@ def _grid_for_edge(edge: str, count: int, available_size: QSize, scale: float) -
     """Return rows, columns and the largest scale factor that fits all cells."""
     available_w = max(1.0, float(available_size.width()))
     available_h = max(1.0, float(available_size.height()))
-    base_w = 30.0 * scale
-    base_h = 36.0 * scale
+    base_w = 36.0 * scale
+    base_h = 38.0 * scale
     gap = 3.0 * scale
     padding = 4.0 * scale
 
@@ -84,8 +84,8 @@ def compute_battery_rail_layout(
     requested_scale = max(0.65, min(1.4, float(scale)))
     if device_count == 0:
         unit_scale = requested_scale
-        cell_w = 30.0 * unit_scale
-        cell_h = 36.0 * unit_scale
+        cell_w = 36.0 * unit_scale
+        cell_h = 38.0 * unit_scale
         padding = 4.0 * unit_scale
         width = min(float(available_size.width()), cell_w + 2 * padding)
         height = min(float(available_size.height()), cell_h + 2 * padding)
@@ -93,8 +93,8 @@ def compute_battery_rail_layout(
 
     rows, columns, fit_factor = _grid_for_edge(effective_edge, device_count, available_size, requested_scale)
     unit_scale = requested_scale * fit_factor
-    cell_w = 30.0 * unit_scale
-    cell_h = 36.0 * unit_scale
+    cell_w = 36.0 * unit_scale
+    cell_h = 38.0 * unit_scale
     gap = 3.0 * unit_scale
     padding = 4.0 * unit_scale
     width = columns * cell_w + max(0, columns - 1) * gap + 2 * padding
@@ -212,7 +212,7 @@ def draw_battery_rail(
 
         label = f"{max(0, min(100, percent))}%" if percent is not None else "--"
         painter.setPen(text_color if is_online else muted)
-        painter.setFont(QFont("Microsoft YaHei UI", max(5, round(cell_rect.height() * 0.17)), QFont.Weight.DemiBold))
+        painter.setFont(QFont("Microsoft YaHei UI", max(5, round(cell_rect.height() * 0.165)), QFont.Weight.DemiBold))
         label_rect = QRectF(
             cell_rect.left() + 1.0,
             battery_rect.bottom() + max(0.5, cell_rect.height() * 0.03),

@@ -171,7 +171,15 @@ class DeviceStateManager:
         result: list[DeviceInfo] = list(fresh_devices)
 
         for dev in fresh_devices:
+            prev_entry = self._cache.get(dev.device_id)
+            if prev_entry is not None:
+                prev_dev = prev_entry[0]
+                generic_names = {"usb receiver", "logitech wireless device", "ble 外设", "wireless device"}
+                if dev.name.strip().lower() in generic_names and prev_dev.name.strip().lower() not in generic_names:
+                    dev = replace(dev, name=prev_dev.name)
             self._cache[dev.device_id] = (dev, now_ts)
+        # Keep result aligned with any preserved real names
+        result = [self._cache[d.device_id][0] for d in fresh_devices]
 
         expired_ids: list[str] = []
         for dev_id, (prev_dev, last_seen) in self._cache.items():

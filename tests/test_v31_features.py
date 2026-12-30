@@ -351,3 +351,21 @@ def test_settings_dialog_has_v31_controls() -> None:
     assert dlg._sanitize_diag_chk.isChecked()
     assert dlg._pet_rail_layout_combo.count() == 3
     dlg.close()
+
+
+def test_reconcile_preserves_real_name_over_usb_receiver_fallback() -> None:
+    mgr = DeviceStateManager()
+    real = DeviceInfo(
+        "usb:logi:slot1", "PRO X Wireless", "Logitech", DeviceCategory.MOUSE,
+        ConnectionType.WIRELESS_24G, 85, BatteryStatus.DISCHARGING,
+        extra={"container_key": "LOGI1"},
+    )
+    fallback = DeviceInfo(
+        "usb:logi:slot1", "USB Receiver", "Logitech", DeviceCategory.MOUSE,
+        ConnectionType.WIRELESS_24G, 85, BatteryStatus.DISCHARGING,
+        extra={"container_key": "LOGI1"},
+    )
+    res1 = mgr.reconcile([real], present_containers={"LOGI1"}, now_monotonic=10.0)
+    assert res1[0].name == "PRO X Wireless"
+    res2 = mgr.reconcile([fallback], present_containers={"LOGI1"}, now_monotonic=25.0)
+    assert res2[0].name == "PRO X Wireless"

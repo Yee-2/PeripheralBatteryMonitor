@@ -310,6 +310,9 @@ class LogitechHidppProtocol(HidProtocolHandler):
     ) -> tuple[Optional[str], Optional[DeviceCategory]]:
         fidx = self._query_feature_index(conn, dev_idx, FEAT_DEVICE_NAME_TYPE)
         if not fidx:
+            # One quick retry in case the 2.4G peripheral was waking/busy
+            fidx = self._query_feature_index(conn, dev_idx, FEAT_DEVICE_NAME_TYPE)
+        if not fidx:
             return None, None
 
         name: Optional[str] = None

@@ -371,10 +371,8 @@ QPushButton#StepperBtn:disabled {
     background-color: transparent;
 }
 
-QFrame#DetailHeaderCard, QFrame#ControlSection, QFrame#SettingCard {
-    background-color: #162033;
-    border: 1px solid #253349;
-    border-radius: 13px;
+QFrame#SubTabBar {
+    border-bottom: 1px solid #1E293B;
 }
 QFrame#KpiCard {
     background-color: #0F172A;
@@ -482,6 +480,9 @@ QScrollBar::handle:vertical:hover {
 }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0px;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: none;
 }
 QTabWidget::pane {
     border: 1px solid #26354D;
@@ -921,6 +922,9 @@ QFrame#DetailHeaderCard, QFrame#ControlSection, QFrame#SettingCard {
     border: 1px solid #E2E8F0;
     border-radius: 13px;
 }
+QFrame#SubTabBar {
+    border-bottom: 1px solid #E2E8F0;
+}
 QFrame#KpiCard {
     background-color: #F8FAFC;
     border: 1px solid #E2E8F0;
@@ -1028,6 +1032,9 @@ QScrollBar::handle:vertical:hover {
 }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0px;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: none;
 }
 QTabWidget::pane {
     border: 1px solid #E2E8F0;

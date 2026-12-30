@@ -140,24 +140,24 @@ class MchoseControlAdapter(VendorControlAdapter):
                 )
                 eq_mode = parse_mchose_eq_response(resp_eq) if resp_eq else None
 
-                # Safe optional probes (200ms timeout, strict 0x55 cmd match)
+                # Safe optional probes (120ms timeout, strict 0x55 cmd match)
                 resp_st = conn.write_read(
                     build_mchose_get_sidetone(),
-                    timeout_ms=200,
+                    timeout_ms=120,
                     match_fn=lambda d: parse_mchose_sidetone_response(d) is not None,
                 )
                 sidetone = parse_mchose_sidetone_response(resp_st) if resp_st else None
 
                 resp_sr = conn.write_read(
                     build_mchose_get_surround(),
-                    timeout_ms=200,
+                    timeout_ms=120,
                     match_fn=lambda d: parse_mchose_surround_response(d) is not None,
                 )
                 surround = parse_mchose_surround_response(resp_sr) if resp_sr else None
 
                 resp_sl = conn.write_read(
                     build_mchose_get_sleep_time(),
-                    timeout_ms=200,
+                    timeout_ms=120,
                     match_fn=lambda d: parse_mchose_sleep_response(d) is not None,
                 )
                 sleep_min = parse_mchose_sleep_response(resp_sl) if resp_sl else None
