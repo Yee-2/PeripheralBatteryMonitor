@@ -164,3 +164,11 @@
 # 生成品牌图标 + 打包应用 + 编译卸载程序 + 构建单一安装程序 PeripheralBatteryMonitor_Setup.exe
 .venv\Scripts\python.exe build_exe.py
 ```
+
+---
+
+## 开源许可证 / License
+
+本项目中由维护者拥有版权的源代码采用 [GNU General Public License v3.0（GPL-3.0-only）](LICENSE) 发布。使用、修改及再分发时请遵守该许可证。第三方依赖、品牌商标及第三方素材不因此改变授权，其权利仍归各自权利人，并适用其原有许可条款。
+
+The project’s original source code is licensed under [GPL-3.0-only](LICENSE). Third-party dependencies, trademarks, and third-party assets remain subject to their respective rights and license terms.
